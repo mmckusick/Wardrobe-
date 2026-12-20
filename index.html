@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en-CA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Wardrobe</title>
+<meta name="claude:search" content="A private, offline wardrobe app for a phone. You photograph clothes, the app cuts out the background on the device, guesses the item type, reads the main colours and scores each piece against a personal colour palette. Calm, simple phone layout with a closet grid and tap-to-tag chips. Similar to a closet organizer or digital wardrobe planner.">
+<meta name="theme-color" content="#36475a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top"><h1 id="title">Wardrobe</h1><span id="headx"></span></header>
+<main id="view"><p class="small">Loading…</p></main>
+<nav class="bar" id="nav">
+  <button data-tab="closet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6a2 2 0 1 1 2-2"/><path d="M12 6v2L3 14.5a1 1 0 0 0 .6 1.8h16.8a1 1 0 0 0 .6-1.8L12 8"/></svg>Closet</button>
+  <button data-tab="outfits"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M8 3h8l3 4-3 2v12H8V9L5 7z"/></svg>Outfits</button>
+  <button data-tab="add" class="add" aria-label="Add item"><span class="plus"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span></button>
+  <button data-tab="me"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8" cy="9" r="3"/><circle cx="16" cy="9" r="3"/><circle cx="12" cy="16" r="3"/></svg>Colour &amp; me</button>
+</nav>
+<input type="file" id="camIn" accept="image/*" capture="environment" hidden>
+<input type="file" id="galIn" accept="image/*" multiple hidden>
+<input type="file" id="palIn" accept="image/*,application/pdf" hidden>
+<input type="file" id="photoIn" accept="image/*" hidden>
+<input type="file" id="bkIn" accept="application/json,.json" hidden>
+<script type="module" src="app.js"></script>
+</body>
+</html>
