@@ -125,3 +125,102 @@ export function analyse(img, pose, { skinHex, hairHex, prof, contrast }) {
     hemLine: [...lower].reverse().find(e => e.from === 'cloth') ? where([...lower].reverse().find(e => e.from === 'cloth').y) : null,
   };
 }
+
+// ---------- Finding pieces on you (for "start an outfit from a photo") ----------
+// Uses the same body points + person mask. Returns regions for top, bottom (or a dress) and shoes,
+// each with its main colours and a mask, so they can be matched to your closet or cut out as new items.
+export function findPieces(img, pose, { skinHex, hairHex } = {}) {
+  const W = img.width, H = img.height, lm = pose.lm, M = pose.mask;
+  if (!lm) return { error: "Couldn't find a person in this photo." };
+  const pt = i => ({ x: lm[i].x * W, y: lm[i].y * H, ok: lm[i].v > 0.5 && lm[i].y > 0 && lm[i].y < 1 });
+  const shL = pt(11), shR = pt(12); if (!shL.ok || !shR.ok) return { error: "Couldn't find both shoulders." };
+  const sh = { x: (shL.x + shR.x) / 2, y: (shL.y + shR.y) / 2 }, sw = Math.hypot(shL.x - shR.x, shL.y - shR.y);
+  const hp = [pt(23), pt(24)], hip = hp[0].ok && hp[1].ok ? { x: (hp[0].x + hp[1].x) / 2, y: (hp[0].y + hp[1].y) / 2 } : { x: sh.x, y: sh.y + 1.25 * sw };
+  const ak = [pt(27), pt(28)], ankOK = ak[0].ok && ak[1].ok;
+  const ank = ankOK ? { x: (ak[0].x + ak[1].x) / 2, y: (ak[0].y + ak[1].y) / 2 } : { x: hip.x, y: Math.min(H - 1, hip.y + 2.1 * (hip.y - sh.y)) };
+  const data = img.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+  const lab = new Float32Array(W * H * 3);
+  for (let p = 0; p < W * H; p++) lab.set(rgbToLab(data[p * 4], data[p * 4 + 1], data[p * 4 + 2]), p * 3);
+  const L = p => [lab[p * 3], lab[p * 3 + 1], lab[p * 3 + 2]];
+  // skin from the neck if visible, else the saved sample
+  let skin = skinHex ? hexToLab(skinHex) : null;
+  const mo = pt(9); if (mo.ok) { const ny = Math.round(mo.y + (sh.y - mo.y) * 0.45), nx = Math.round(sh.x); if (ny > 0 && ny < H) { const s = L(ny * W + nx); if (!skin || de(s, skin) < 35) skin = s; } }
+  // hair: your saved sample, plus a reading from beside your ears in this photo
+  const hairs = hairHex ? [hexToLab(hairHex)] : [];
+  for (const e of [pt(7), pt(8)]) {
+    if (!e.ok) continue;
+    for (const dx of [-0.3, 0.3]) { const x = Math.round(e.x + dx * sw), y = Math.round(e.y + 0.15 * sw); if (x < 0 || y < 0 || x >= W || y >= H) continue; const q = y * W + x; if (M && M[q] < 0.5) continue; const l = L(q); if (skin && de(l, skin) < 18) continue; hairs.push(l); }
+  }
+  const hair = hairs.length ? hairs : null;
+  const isHair = l => hair && hair.some(h => de(l, h) < 11);
+  const cloth = p => (!M || M[p] > 0.5) && !(skin && de(L(p), skin) < 18) && !isHair(L(p));
+  // vertical colour profile down the body centre to find the top/bottom boundary
+  const rowCol = y => { const cx = Math.round(sh.x + (hip.x - sh.x) * Math.min(1, Math.max(0, (y - sh.y) / (hip.y - sh.y)))); const s = [0, 0, 0]; let n = 0; for (let x = cx - Math.round(0.12 * sw); x <= cx + Math.round(0.12 * sw); x++) { if (x < 0 || x >= W) continue; const p = y * W + x; if (!cloth(p)) continue; const l = L(p); s[0] += l[0]; s[1] += l[1]; s[2] += l[2]; n++; } return n > 3 ? s.map(v => v / n) : null; };
+  const y0 = Math.round(sh.y + 0.45 * sw), y1 = Math.round(Math.min(ank.y, hip.y + 1.2 * (hip.y - sh.y))), K = Math.max(4, Math.round(sw * 0.06));
+  let split = null, best = 0;
+  for (let y = y0 + K; y < y1 - K; y += 2) {
+    const a = [], b = [];
+    for (let k = 1; k <= K; k += 2) { const u = rowCol(y - k), d = rowCol(y + k); if (u) a.push(u); if (d) b.push(d); }
+    if (a.length < 2 || b.length < 2) continue;
+    const m = arr => arr.reduce((s, v) => s.map((x, i) => x + v[i]), [0, 0, 0]).map(x => x / arr.length);
+    const d = de(m(a), m(b)); if (d > best) { best = d; split = y; }
+  }
+  const twoPiece = best > 14;
+  const top = Math.round(sh.y - 0.15 * sw), footTop = Math.round(ank.y - 0.12 * sw), bottomEnd = ankOK ? footTop : H - 1;
+  const xs = [Math.max(0, Math.round(sh.x - 1.1 * sw)), Math.min(W - 1, Math.round(sh.x + 1.1 * sw))];
+  const region = (yA, yB, xA = xs[0], xB = xs[1], extra = () => true) => {
+    const raw = new Uint8Array(W * H);
+    yA = Math.max(0, yA); yB = Math.min(H - 1, yB);
+    for (let y = yA; y <= yB; y++) for (let x = xA; x <= xB; x++) { const p = y * W + x; if (cloth(p) && extra(x, y)) raw[p] = 1; }
+    // tidy: keep a pixel when most of its 7x7 neighbourhood is clothing (removes speckle, fills small holes)
+    const I = new Int32Array((W + 1) * (H + 1));
+    for (let y = 0; y < H; y++) { let row = 0; for (let x = 0; x < W; x++) { row += raw[y * W + x]; I[(y + 1) * (W + 1) + x + 1] = I[y * (W + 1) + x + 1] + row; } }
+    const R = 3, sum = (x0, y0, x1, y1) => I[(y1 + 1) * (W + 1) + x1 + 1] - I[y0 * (W + 1) + x1 + 1] - I[(y1 + 1) * (W + 1) + x0] + I[y0 * (W + 1) + x0];
+    const mask = new Uint8Array(W * H); let n = 0, bx0 = W, by0 = H, bx1 = 0, by1 = 0;
+    for (let y = yA; y <= yB; y++) for (let x = xA; x <= xB; x++) {
+      const c = sum(Math.max(0, x - R), Math.max(0, y - R), Math.min(W - 1, x + R), Math.min(H - 1, y + R));
+      if (c >= 26 && (!M || M[y * W + x] > 0.3)) { const p = y * W + x; mask[p] = 1; n++; if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y; }
+    }
+    if (n < Math.max(300, Math.min(sw * sw * 0.03, W * H * 0.01))) return null;
+    const pts = []; const step = Math.max(1, Math.round(Math.sqrt(n / 4000)));
+    for (let y = by0; y <= by1; y += step) for (let x = bx0; x <= bx1; x += step) if (mask[y * W + x]) pts.push(...L(y * W + x));
+    return { mask, box: [bx0, by0, bx1, by1], colours: mainColours(new Float32Array(pts)) };
+  };
+  const out = [];
+  if (twoPiece) {
+    const ux = [Math.max(0, Math.round(Math.min(shL.x, shR.x) - 0.3 * sw)), Math.min(W - 1, Math.round(Math.max(shL.x, shR.x) + 0.3 * sw))];
+    const u = region(top, split, ux[0], ux[1]), d = region(split, bottomEnd);
+    if (u) out.push({ role: 'upper', label: 'Top', ...u });
+    if (d) out.push({ role: 'lower', label: 'Bottom', ...d });
+  } else {
+    const ux = [Math.max(0, Math.round(Math.min(shL.x, shR.x) - 0.3 * sw)), Math.min(W - 1, Math.round(Math.max(shL.x, shR.x) + 0.3 * sw))];
+    const all = region(top, bottomEnd, ux[0], ux[1]);
+    if (all) out.push({ role: 'dress', label: 'Dress or one-piece (or a top and bottom in one colour)', ...all });
+  }
+  if (ankOK) {
+    const fy1 = Math.min(H - 1, Math.round(ank.y + 0.35 * sw)), fx0 = Math.max(0, Math.round(Math.min(ak[0].x, ak[1].x) - 0.35 * sw)), fx1 = Math.min(W - 1, Math.round(Math.max(ak[0].x, ak[1].x) + 0.35 * sw));
+    const f = region(footTop, fy1, fx0, fx1); if (f) out.push({ role: 'shoes', label: 'Shoes', ...f });
+  }
+  return { pieces: out, W, H, sw, lab, cloth };
+}
+
+// Tap on a piece (jacket, bag, scarf…): grow a region of similar colour from that spot.
+export function pieceAt(img, found, fx, fy) {
+  const W = img.width, H = img.height, { lab } = found;
+  const sx = Math.round(fx * W), sy = Math.round(fy * H), s0 = sy * W + sx;
+  const L = p => [lab[p * 3], lab[p * 3 + 1], lab[p * 3 + 2]];
+  const mask = new Uint8Array(W * H), q = [s0]; mask[s0] = 1;
+  let m = L(s0), n = 1, bx0 = sx, by0 = sy, bx1 = sx, by1 = sy;
+  const cap = W * H * 0.35;
+  while (q.length && n < cap) {
+    const p = q.pop(), x = p % W, y = (p / W) | 0;
+    for (const nb of [x > 0 ? p - 1 : -1, x < W - 1 ? p + 1 : -1, y > 0 ? p - W : -1, y < H - 1 ? p + W : -1]) {
+      if (nb < 0 || mask[nb]) continue;
+      const l = L(nb); if (de(l, m) > 13 || de(l, L(p)) > 7) continue;
+      mask[nb] = 1; q.push(nb); n++; m = m.map((v, i) => v + (l[i] - v) / n);
+      const xx = nb % W, yy = (nb / W) | 0; if (xx < bx0) bx0 = xx; if (xx > bx1) bx1 = xx; if (yy < by0) by0 = yy; if (yy > by1) by1 = yy;
+    }
+  }
+  if (n < 60) return null;
+  return { role: 'any', label: 'Piece you tapped', mask, box: [bx0, by0, bx1, by1], colours: [{ hex: labToHex(m), share: 1 }] };
+}

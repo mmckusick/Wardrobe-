@@ -78,6 +78,6 @@ export function analyseCloset(items, ctx) {
   for (const i of ideas) { const k = i.cat + i.name; if (seen.has(k) || i.n <= 0) continue; seen.add(k); top.push(i); if (top.length >= 6) break; }
 
   // Low scorers on your palette (and from your ratings, when that's active)
-  const low = live.map(it => ({ it, s: scoreItem(it, ctx.prof, ctx.contrast) })).filter(x => x.s && x.s.score < 55).sort((a, b) => a.s.score - b.s.score);
+  const low = live.filter(it => it.category !== 'hair').map(it => ({ it, s: scoreItem(it, ctx.prof, ctx.contrast) })).filter(x => x.s && x.s.score < 55).sort((a, b) => a.s.score - b.s.score);
   return { gaps, warmth, occ, orphans, ideas: top, low, counts: { tops: tops.length, bottoms: bottoms.length, dresses: dresses.length, layers: layers.length, shoes: shoes.length } };
 }

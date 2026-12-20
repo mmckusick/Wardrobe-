@@ -13,9 +13,11 @@ export function features(pieces, analysis, hair) {
   if (hair) { f.add(`hair|${hair}`); const nk = analysis?.neckline || ({ High: 'high', Medium: 'medium', Low: 'low' })[pieces.find(p => p.depth)?.depth]; if (nk) f.add(`hairneck|${hair}|${nk}`); }
   for (const p of pieces) {
     const c = p.category; if (!c) continue;
-    for (const x of p.fit || []) f.add(`fit|${c}|${x}`);
-    if (p.length) f.add(`length|${c}|${p.length}`);
-    if (p.rise) f.add(`rise|${c}|${p.rise}`);
+    if (c === 'hair') { f.add(`hair|${p.name || 'hairstyle'}`); continue; }
+    const cl = p.catLabel || c;
+    for (const x of p.fit || []) f.add(`fit|${cl}|${x}`);
+    if (p.length) f.add(`length|${cl}|${p.length}`);
+    if (p.rise) f.add(`rise|${cl}|${p.rise}`);
     if (p.neckline) f.add(`neck|${p.neckline}`);
     if (p.sleeve) f.add(`sleeve|${p.sleeve}`);
     if (p.pattern && p.pattern !== 'Solid') f.add(`pattern|${p.pattern}`);

@@ -101,7 +101,7 @@ export function coloursFromCutout(img, mask) {
 // ImageNet classes (MobileNetV2) -> item types. Index: type.
 const MAP = {
   610: 'top', 459: 'top', 638: 'top', 639: 'top', 887: 'top', 445: 'top',
-  474: 'sweater', 841: 'sweater', 911: 'sweater',
+  474: 'cardigan', 841: 'sweater', 911: 'sweater',
   608: 'pants', 842: 'pants', 697: 'pants',
   655: 'skirt', 689: 'skirt', 601: 'skirt', 775: 'skirt',
   578: 'dress', 399: 'dress', 614: 'dress', 400: 'dress',

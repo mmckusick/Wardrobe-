@@ -121,6 +121,7 @@ export function styleRules(pieces, season = '') {
 // ---- full outfit score ----
 export function scoreOutfit(pieces, ctx) {
   const { occ, t, prof, contrast } = ctx;
+  pieces = pieces.filter(p => p && p.category !== 'hair');   // hairstyles don't count toward colour or dressiness scores
   const R = rule(occ), reasons = [];
   const H = harmony(pieces); if (H.reason) reasons.push(H.reason);
   // palette
@@ -200,7 +201,10 @@ export function dressBase(base, pool, ctx) {
   const dressed = shoes ? [...withLayer, shoes] : withLayer;
   const bagOpts = R.noShoes ? [] : pickBest(pool.filter(p => p.category === 'bag'), dressed, ctx, 3);
   const accOpts = pickBest(pool.filter(p => p.category === 'accessory'), dressed, ctx, 5);
-  return { layer, shoes, options: { layer: layerOpts.map(p => p.id), shoes: shoeOpts.map(p => p.id), bag: bagOpts.map(p => p.id), acc: accOpts.map(p => p.id) } };
+  // Hairstyles: ones tagged for this occasion (or untagged), your best-rated first.
+  const hairOpts = pool.filter(p => p.category === 'hair' && (!p.occasions?.length || p.occasions.includes(occ))).sort((a, b) => ((b.fav ? 2 : 0) + (b.rating || 3)) - ((a.fav ? 2 : 0) + (a.rating || 3))).slice(0, 4);
+  const hair = hairOpts[0] && ((hairOpts[0].rating || 0) >= 4 || hairOpts[0].fav) ? hairOpts[0] : null;
+  return { layer, shoes, hair, options: { layer: layerOpts.map(p => p.id), shoes: shoeOpts.map(p => p.id), bag: bagOpts.map(p => p.id), acc: accOpts.map(p => p.id), hair: hairOpts.map(p => p.id) } };
 }
 
 // items: all closet items; skip: Set of base signatures (saved or rejected); worn: Map itemId -> days since last worn
@@ -224,7 +228,7 @@ export function newCombos(items, ctx, skip, worn, max = 5) {
     const d = dressBase(b, pool, ctx); if (!d) continue;
     const pieces = [...b, d.layer, d.shoes].filter(Boolean);
     const sc = scoreOutfit(pieces, ctx);
-    out.push({ base: b.map(p => p.id), layer: d.layer?.id || null, shoes: d.shoes?.id || null, bag: null, acc: [], options: d.options, ...sc });
+    out.push({ base: b.map(p => p.id), layer: d.layer?.id || null, shoes: d.shoes?.id || null, hair: d.hair?.id || null, bag: null, acc: [], options: d.options, ...sc });
     b.forEach(p => uses.set(p.id, (uses.get(p.id) || 0) + 1));
   }
   return out.sort((x, y) => y.score - x.score);

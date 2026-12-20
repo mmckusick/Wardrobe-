@@ -1,5 +1,5 @@
 // Offline cache: every file the app needs, models included, is stored on first load.
-const V = 'wardrobe-v6';
+const V = 'wardrobe-v8';
 const FILES = ['./', 'index.html', 'app.css', 'app.js', 'db.js', 'ml.js', 'color.js', 'outfits.js', 'learn.js', 'gaps.js', 'board.js', 'analysis.js', 'pose.js', 'pose_landmark_full.tflite', 'pose_solution_packed_assets.data', 'pose_solution_packed_assets_loader.js', 'pose_solution_simd_wasm_bin.js', 'pose_solution_simd_wasm_bin.wasm', 'pose_web.binarypb', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   'ort.wasm.min.mjs', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm', 'pdf.min.mjs', 'pdf.worker.min.mjs', 'u2netp.onnx', 'mobilenetv2.onnx'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
