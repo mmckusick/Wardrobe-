@@ -194,7 +194,7 @@ export function scoreColour(hex, prof, contrast) {
   const bits = [];
   if (flag) bits.push(flag);
   if (dmin < 4) bits.push('matches one of your swatches');
-  else if (dmin < 7) bits.push('close to your palette');
+  else if (dmin < 7) { bits.push('close to your palette'); devs.L = devs.C = devs.T = 0; }
   else if (dmin < 13) bits.push('near your palette');
   if (devs.C > 0.4) bits.push('brighter than your palette'); else if (devs.C < -0.4) bits.push('more muted than your palette');
   if (devs.L > 0.4) bits.push('lighter than your palette'); else if (devs.L < -0.4) bits.push('darker than your palette');

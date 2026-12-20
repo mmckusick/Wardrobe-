@@ -317,3 +317,40 @@ export function trimBorders(img) {
   const c = canvas(x1 - x0 + 1, y1 - y0 + 1); c.getContext('2d').drawImage(img, x0, y0, c.width, c.height, 0, 0, c.width, c.height);
   return c;
 }
+
+// ---------- Body + face landmarks (MediaPipe Pose, bundled: pose.js + model files) ----------
+// 33 points: nose, eyes, ears, mouth, shoulders, elbows, wrists, hips, knees, ankles, feet,
+// plus a mask that separates you from the background. Runs on the phone.
+let poseP = null, poseBusy = Promise.resolve();
+function poseModel() {
+  poseP ||= new Promise((res, rej) => {
+    const s = document.createElement('script'); s.src = base + 'pose.js';
+    s.onload = async () => {
+      try {
+        const p = new window.Pose({ locateFile: f => base + f });
+        p.setOptions({ modelComplexity: 1, enableSegmentation: true, smoothLandmarks: false, smoothSegmentation: false, selfieMode: false, minDetectionConfidence: 0.4 });
+        await p.initialize(); res(p);
+      } catch (e) { rej(e); }
+    };
+    s.onerror = () => rej(new Error('pose model files missing'));
+    document.head.append(s);
+  });
+  return poseP;
+}
+// Returns { lm: [{x,y,v}] in 0..1, mask: Float32Array (W*H) } for the given canvas.
+export function detectPose(img) {
+  const run = async () => {
+    const p = await poseModel();
+    const r = await new Promise((res, rej) => { p.onResults(res); p.send({ image: img }).catch(rej); });
+    if (!r.poseLandmarks) return { lm: null, mask: null };
+    const W = img.width, H = img.height, mc = canvas(W, H), mx = mc.getContext('2d', { willReadFrequently: true });
+    let mask = null;
+    if (r.segmentationMask) {
+      mx.drawImage(r.segmentationMask, 0, 0, W, H);
+      const d = mx.getImageData(0, 0, W, H).data; mask = new Float32Array(W * H);
+      for (let i = 0; i < W * H; i++) mask[i] = Math.max(d[i * 4], d[i * 4 + 3] === 255 ? 0 : d[i * 4 + 3]) / 255;
+    }
+    return { lm: r.poseLandmarks.map(l => ({ x: l.x, y: l.y, v: l.visibility ?? 1 })), mask };
+  };
+  const job = poseBusy.then(run, run); poseBusy = job.catch(() => {}); return job;
+}
