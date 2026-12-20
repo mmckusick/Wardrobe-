@@ -329,7 +329,7 @@ function newOutfitSheet() {
   sheet(`<h2>New outfit</h2><div style="display:grid;gap:10px"><button class="btn pri" id="noPick">Choose pieces from my closet</button><button class="btn" id="noPhoto">Start from a photo of me</button></div>
     <p class="small" style="margin-top:12px">With a photo, the app finds the pieces you're wearing and matches them to your closet. Anything new can be added straight from the photo.</p>`, (el, close) => {
     const blank = () => ({ id: uid(), created: Date.now(), base: [], chosen: { layer: null, shoes: null, bag: null, acc: [], hair: null }, slots: { layer: [], shoes: [], bag: [], acc: [], hair: [] }, occasions: [], photos: [], rating: null, name: '', notes: '' });
-    el.querySelector('#noPick').onclick = () => { close(); const o = blank(); openOutfit(o, true); pickPieces(o, 'base'); };
+    el.querySelector('#noPick').onclick = () => { close(); openOutfit(blank(), true); pickPieces(S.od.o, 'base'); };
     el.querySelector('#noPhoto').onclick = async () => { close(); const [f] = await pick('#photoIn'); if (!f) return; startFromPhoto(f); };
   });
 }
@@ -358,7 +358,8 @@ async function renderOutfit() {
     <button class="btn pri" id="tryOn" style="width:100%;margin:4px 0 8px">Try on and swap</button>
     <div class="tagrow"><label>Photos of you in it</label><div class="slot">${(await Promise.all(o.photos.map(async (p, i) => `<div class="mephoto"><button class="phbtn" data-pv="${i}"><img src="${await imgURL(p.key)}" alt="Photo ${i + 1}">${p.analysis ? (p.analysis.error ? '<span class="phtag">No body found</span>' : p.analysis.face?.score != null ? `<span class="phtag"><i class="dot" style="background:${esc(p.analysis.face.hex)}"></i> face ${p.analysis.face.score}</span>` : '<span class="phtag">Analysed</span>') : '<span class="phtag">Analysing…</span>'}</button><div class="stars" data-pi="${i}">${[1, 2, 3, 4, 5].map(n => `<button data-pr="${n}" class="${p.rating >= n ? 'on' : ''}" aria-label="${n} stars">★</button>`).join('')}</div><button class="btn sm" data-pfind="${i}">Find pieces</button><button class="btn sm ghost danger" data-pdel="${i}">Remove</button></div>`))).join('')}<button class="sthumb add tall" id="addPh">+ Photo of me</button></div>
       <p class="small">Rate how the outfit looks on you in each photo. Tap a photo to see the colour under your face and where hems and waistlines fall.</p></div>
-    <div class="tagrow"><label>Main pieces</label><div class="slot">${(await Promise.all(o.base.map(async id => M.get(id) ? `<div class="sthumb on">${await th(id)}</div>` : ''))).join('')}<button class="sthumb add" data-manage="base">${o.base.length ? 'Edit' : '+ Add'}</button></div></div>
+    <div class="tagrow"><label>Main pieces <span class="small">· a top and a bottom, or a dress</span></label><div class="slot">${(await Promise.all(o.base.map(async id => M.get(id) ? `<div class="sthumb on">${await th(id)}</div>` : ''))).join('')}<button class="sthumb add" data-manage="base">${o.base.length ? 'Edit' : '+ From my closet'}</button>${o.photos.length ? `<button class="sthumb add" data-pfind="0">Find in my photo</button>` : ''}</div>
+      ${!o.base.length ? `<p class="small">${o.photos.length ? '"Find in my photo" outlines what you\'re wearing in your photo, matches it to your closet, and lets you add anything new straight from the photo.' : 'Pieces come from your closet. If they\'re not in it yet, add a photo of you in the outfit and use "Find in my photo", or add them from the picker.'}</p>` : ''}</div>
     ${(await Promise.all(SLOTS.map(slotRow))).join('')}
     ${r ? `<div class="card"><div class="split"><div><div class="small">Colour logic</div><div class="score ${klass(r.score)}"><b>${r.score}</b></div>${partsHTML(r)}</div>
       <div><div class="small">From your ratings</div>${(() => { const L = learnedFor(pieces, o.photos.find(p => p.analysis)?.analysis); return L ? `<div class="score ${klass(L.score)}"><b>${L.score}</b></div><p class="small">${model().n} ratings so far</p>` : `<div class="score"><b style="color:var(--mute)">–</b></div><p class="small">Starts after ${LR.MIN_EXAMPLES} rated photos or outfits (${model().n} so far).</p>`; })()}</div></div><p class="small">${esc(r.reasons.join(' · '))}</p></div>` : ''}
@@ -454,11 +455,18 @@ async function renderPick() {
   const present = CATS.map(c => c[0]).filter(cc => pk.cats.includes(roleOf(cc)) && S.items.some(i => i.category === cc));
   view.innerHTML = `<p class="small">${pk.k === 'base' ? 'Pick a dress, or a top and a bottom. A sweater can be the top.' : pk.k === 'all' ? 'Tap every closet piece you have on in the photo. Best matches for colour go first.' : 'Tap the pieces you\'d wear with this. You choose between them on the outfit.'} ${basePieces.length && pk.k !== 'base' ? 'Numbers show how well each goes with the main pieces.' : ''}</p>
     ${present.length > 1 ? `<div class="chips scroll"><button class="chip ${pk.filter === 'all' ? 'on' : ''}" data-pf="all">All</button>${present.map(cc => `<button class="chip ${pk.filter === cc ? 'on' : ''}" data-pf="${cc}">${CATNAME[cc]}</button>`).join('')}</div>` : ''}
-    ${list.length ? `<div class="grid" style="margin-top:10px">${list.map(i => `<button class="tile ${pk.sel.has(i.id) ? 'sel' : ''}" data-pid="${i.id}"><img data-img="${i.id}_thumb" alt="${esc(CATNAME[i.category])}">${sc.get(i.id) != null ? `<span class="badge ${klass(sc.get(i.id))}">${sc.get(i.id)}</span>` : ''}${pk.sel.has(i.id) ? '<span class="check">✓</span>' : ''}${i.fav ? '<span class="heart">♥</span>' : ''}</button>`).join('')}</div>` : `<p class="empty">Nothing of that type in your closet yet.</p>`}
+    ${list.length ? `<div class="grid" style="margin-top:10px">${list.map(i => `<button class="tile ${pk.sel.has(i.id) ? 'sel' : ''}" data-pid="${i.id}"><img data-img="${i.id}_thumb" alt="${esc(CATNAME[i.category])}">${sc.get(i.id) != null ? `<span class="badge ${klass(sc.get(i.id))}">${sc.get(i.id)}</span>` : ''}${pk.sel.has(i.id) ? '<span class="check">✓</span>' : ''}${i.fav ? '<span class="heart">♥</span>' : ''}</button>`).join('')}</div>` : `<div class="empty"><p>Nothing of that type in your closet yet.</p>${o.photos?.length ? '<button class="btn pri" id="pkFind">Find it in my outfit photo</button>' : ''}</div>`}
+    <div class="row" style="margin-top:12px"><button class="btn sm" id="pkNew">+ Add a new item now</button>${list.length && o.photos?.length ? '<button class="btn sm" id="pkFind2">Find in my outfit photo</button>' : ''}</div>${''}
     <div class="foot"><button class="btn" id="pkc">Cancel</button><button class="btn pri" id="pkd">Done (${pk.sel.size})</button></div>`;
   view.querySelectorAll('[data-pf]').forEach(b => b.onclick = () => { pk.filter = b.dataset.pf; renderPick(); });
   view.querySelectorAll('[data-pid]').forEach(b => b.onclick = () => { const id = b.dataset.pid; pk.sel.has(id) ? pk.sel.delete(id) : pk.sel.add(id); const y = scrollY; renderPick().then(() => scrollTo(0, y)); });
   $('#pkc').onclick = () => history.back();
+  const findIn = () => { const od = S.od; history.back(); setTimeout(() => startFromPhoto(null, od, 0), 150); };
+  $('#pkFind') && ($('#pkFind').onclick = findIn); $('#pkFind2') && ($('#pkFind2').onclick = findIn);
+  $('#pkNew').onclick = () => sheet(`<h2>Add a new item</h2><div style="display:grid;gap:10px"><button class="btn pri" id="pnC">Take a photo</button><button class="btn" id="pnG">Choose from gallery</button></div>`, (el, close) => {
+    const go3 = async sel => { close(); const f = await pick(sel); if (!f.length) return; S.queue = [f[0]]; S.qTotal = 1; nextInQueue(); S.ed.onSaved = it => { pk.sel.add(it.id); }; };
+    el.querySelector('#pnC').onclick = () => go3('#camIn'); el.querySelector('#pnG').onclick = () => go3('#galIn');
+  });
   $('#pkd').onclick = () => {
     const ids = [...pk.sel];
     if (pk.k === 'base') o.base = ids;
@@ -977,7 +985,7 @@ async function renderMe() {
     <div class="card"><p class="small">Everything lives only on this phone. Save a backup file now and then (photos included), and keep it somewhere safe. Restoring replaces what's here.</p>
       ${inFrame ? `<p class="small" style="color:var(--mixed)">This test preview can't save files. Backup and restore work in the installed version.</p>` : ''}
       <div class="row"><button class="btn" id="bkSave">Save backup file</button><button class="btn" id="bkLoad">Restore from file</button></div>
-      <p class="small" id="storeInfo"></p></div>
+      <p class="small" id="storeInfo"></p><p class="small">App version 12</p></div>
 
     <details class="card"><summary>What the on-device models can and can't do</summary>
       <p><b>Background removal</b> (U²-Net-p, 4.6 MB). Finds the main object in the photo. Works best on a hanger against a plain wall or door in even light. It can miss with white-on-white, sheer or lacy fabric, and it often keeps the hanger. Use Erase and Restore to fix it.</p>
