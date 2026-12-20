@@ -985,7 +985,7 @@ async function renderMe() {
     <div class="card"><p class="small">Everything lives only on this phone. Save a backup file now and then (photos included), and keep it somewhere safe. Restoring replaces what's here.</p>
       ${inFrame ? `<p class="small" style="color:var(--mixed)">This test preview can't save files. Backup and restore work in the installed version.</p>` : ''}
       <div class="row"><button class="btn" id="bkSave">Save backup file</button><button class="btn" id="bkLoad">Restore from file</button></div>
-      <p class="small" id="storeInfo"></p><p class="small">App version 12</p></div>
+      <p class="small" id="storeInfo"></p><p class="small">App version 13</p></div>
 
     <details class="card"><summary>What the on-device models can and can't do</summary>
       <p><b>Background removal</b> (U²-Net-p, 4.6 MB). Finds the main object in the photo. Works best on a hanger against a plain wall or door in even light. It can miss with white-on-white, sheer or lacy fabric, and it often keeps the hanger. Use Erase and Restore to fix it.</p>
@@ -1171,5 +1171,10 @@ async function loadBackup() {
 (async () => {
   try { await loadAll(); } catch (e) { view.innerHTML = `<p>Storage is not available here: ${esc(e.message)}</p>`; return; }
   render();
-  if ('serviceWorker' in navigator && !inFrame && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && !inFrame && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    // When a new version takes over, reload once so you're on it straight away.
+    let reloaded = false; const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded && hadController) { reloaded = true; location.reload(); } });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
+  }
 })();
