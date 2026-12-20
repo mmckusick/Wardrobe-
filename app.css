@@ -117,3 +117,16 @@ details>summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;alig
 details.cf{margin-top:6px}details.cf>summary{min-height:40px;font-size:15px}
 .mephoto .btn.sm{width:100%;margin-top:4px}
 .tile .iname{position:absolute;left:6px;right:44px;bottom:24px;font-size:11px;line-height:1.2;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+.collage .cover{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:10px;display:block}
+.card .collage .cover{max-height:420px}
+.coverbig{margin:4px 0 8px}.coverbig img{width:100%;max-height:60vh;object-fit:cover;border-radius:12px;display:block}
+.sthumb{position:relative}.sbadge{position:absolute;right:3px;bottom:3px;font-size:11px;font-weight:700;background:var(--card);border:1px solid var(--line);border-radius:99px;padding:0 5px}
+.card.around{display:flex;gap:10px;align-items:center;padding:10px}.card.around img{width:56px;height:70px;object-fit:contain}
+.tile .stag{position:absolute;left:6px;top:22px;font-size:11px;font-weight:700;background:var(--mixed);color:#fff;border-radius:99px;padding:1px 7px}
+.card.nudge{display:flex;gap:10px;align-items:center;padding:10px 12px}
+.calgrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.cal{aspect-ratio:3/4;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:0;position:relative;overflow:hidden}
+.cal img{width:100%;height:100%;object-fit:cover}.cal span{position:absolute;left:4px;top:2px;font-size:11px;color:var(--mute);background:var(--card);border-radius:4px;padding:0 3px}
+.cal.today{border:2px solid var(--acc)}
+select{font:inherit;font-size:15px;border:1px solid var(--line);border-radius:10px;padding:6px 8px;background:var(--card);color:var(--ink);min-height:38px}
+.packrow{border-bottom:1px solid var(--line)}

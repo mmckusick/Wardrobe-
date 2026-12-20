@@ -3,8 +3,8 @@
 //   and the saved copy is used when offline.
 // - Big model files are saved once and reused; they are copied from the previous version's
 //   storage when unchanged, so updates don't re-download them.
-const V = 'wardrobe-v13';
-const CODE = ['./', 'index.html', 'app.css', 'app.js', 'db.js', 'ml.js', 'color.js', 'outfits.js', 'learn.js', 'gaps.js', 'board.js', 'analysis.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
+const V = 'wardrobe-v19';
+const CODE = ['./', 'index.html', 'app.css', 'app.js', 'db.js', 'ml.js', 'color.js', 'outfits.js', 'pairs.js', 'learn.js', 'gaps.js', 'board.js', 'analysis.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 const BIG = ['pose.js', 'pose_landmark_full.tflite', 'pose_solution_packed_assets.data', 'pose_solution_packed_assets_loader.js', 'pose_solution_simd_wasm_bin.js', 'pose_solution_simd_wasm_bin.wasm', 'pose_web.binarypb',
   'ort.wasm.min.mjs', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm', 'pdf.min.mjs', 'pdf.worker.min.mjs', 'u2netp.onnx', 'mobilenetv2.onnx'];
 const isCode = url => { const p = new URL(url).pathname; return p.endsWith('/') || /\.(html|js|css|webmanifest)$/.test(p) && !BIG.some(b => p.endsWith('/' + b)); };

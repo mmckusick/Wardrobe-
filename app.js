@@ -60,7 +60,7 @@ async function loadAll() {
   S.meta.palette ||= { cards: [], combine: true };
   S.meta.occasions ||= [...DEFAULT_OCC];
   S.meta.contrast ||= {};
-  for (const k of ['cats', 'extraOpts']) S.meta[k] = await db.get('meta', k);
+  for (const k of ['cats', 'extraOpts', 'pairs', 'plan', 'trip', 'lastBackup']) S.meta[k] = await db.get('meta', k);
   rebuildCats();
   for (const k of ['today', 'rejected', 'skipToday']) S.meta[k] = await db.get('meta', k);
   S.outfits = (await db.all('outfits')).sort((a, b) => b.created - a.created);
@@ -124,11 +124,12 @@ async function renderCloset() {
   const sc = new Map(list.map(i => [i.id, roleOf(i.category) === 'hair' ? null : scoreItem(LI(i), prof, con)]));
   if (S.sort === 'fit') list = [...list].sort((a, b) => (sc.get(b.id)?.score ?? -1) - (sc.get(a.id)?.score ?? -1));
   if (S.sort === 'mine') list = [...list].sort((a, b) => ((b.fav ? 10 : 0) + (b.rating || 0)) - ((a.fav ? 10 : 0) + (a.rating || 0)));
+  if (S.sort === 'cpw') list = [...list].sort((a, b) => (b.price ? b.price / Math.max(1, b.wornCount || 0) : -1) - (a.price ? a.price / Math.max(1, a.wornCount || 0) : -1));
   if (S.sort === 'worn') list = [...list].sort((a, b) => (a.wornCount || 0) - (b.wornCount || 0) || (a.lastWorn || '').localeCompare(b.lastWorn || ''));
   if (S.sort === 'colour') list = [...list].sort((a, b) => hexToLab(a.colours?.[0]?.hex || '#888')[0] - hexToLab(b.colours?.[0]?.hex || '#888')[0]);
   const tile = i => { const s = sc.get(i.id); return `<button class="tile ${i.hidden ? 'hid' : ''}" data-id="${esc(i.id)}" aria-label="${esc(CATNAME[i.category] || 'Item')}"><img data-img="${esc(i.id)}_thumb" alt="">
     <span class="dots">${(i.colours || []).map(c => `<i class="dot" style="background:${esc(c.hex)}"></i>`).join('')}</span>
-    ${s ? `<span class="badge ${klass(s.score)}">${s.score}</span>` : ''}${i.name ? `<span class="iname">${esc(i.name)}</span>` : ''}${i.fav ? '<span class="heart">♥</span>' : ''}${i.rating ? `<span class="istars">${'★'.repeat(i.rating)}</span>` : ''}</button>`; };
+    ${s ? `<span class="badge ${klass(s.score)}">${s.score}</span>` : ''}${i.name ? `<span class="iname">${esc(i.name)}</span>` : ''}${i.fav ? '<span class="heart">♥</span>' : ''}${i.rating ? `<span class="istars">${'★'.repeat(i.rating)}</span>` : ''}${i.status ? `<span class="stag">${STATUS_SHORT[i.status]}</span>` : ''}</button>`; };
   let body;
   if (!S.items.length) body = `<div class="empty"><p>Your closet is empty.</p><p class="small">Tap + to add your first item. Set up your palette under "Colour &amp; me" to see palette scores.</p><div class="row" style="justify-content:center;margin-top:14px"><button class="btn pri" id="firstAdd">Add an item</button><button class="btn" id="goPal">Set up palette</button></div></div>`;
   else if (S.group === 'season') body = [...SEASONS.map(x => [x, list.filter(i => i.seasons?.includes(x))]), ['No season set', list.filter(i => !i.seasons?.length)]].filter(([, l]) => l.length).map(([n, l]) => `<div class="secthead"><h2>${n}</h2><span class="small">${l.length}</span></div><div class="grid">${l.map(tile).join('')}</div>`).join('') || '<p class="empty">Nothing matches.</p>';
@@ -136,10 +137,12 @@ async function renderCloset() {
   else if (S.filter === 'all' && S.sort === 'new') body = CATS.filter(([k]) => counts[k]).map(([k, n]) => `<div class="secthead"><h2>${n}</h2><span class="small">${counts[k]}</span></div><div class="grid">${list.filter(i => i.category === k).map(tile).join('')}</div>`).join('')
     + (list.some(i => !CATNAME[i.category]) ? `<h2>Other</h2><div class="grid">${list.filter(i => !CATNAME[i.category]).map(tile).join('')}</div>` : '');
   else body = list.length ? `<div class="grid" style="margin-top:12px">${list.map(tile).join('')}</div>` : `<p class="empty">Nothing here yet.</p>`;
-  view.innerHTML = `${chead}
+  const away = S.items.filter(i => i.status), wash = away.filter(i => i.status === 'laundry');
+  view.innerHTML = `${chead}${backupNudge()}
+    ${away.length ? `<div class="card nudge"><div class="grow"><b>${away.length} away</b><p class="small">${['laundry', 'cleaner', 'repair'].map(k => [k, away.filter(i => i.status === k).length]).filter(([, n]) => n).map(([k, n]) => `${n} ${STATUS.find(x => x[0] === k)[1].toLowerCase()}`).join(' · ')}. Not suggested until they're back.</p></div>${wash.length ? '<button class="btn sm" id="allBack">Wash is done</button>' : ''}</div>` : ''}
     <div class="chips scroll"><button class="chip ${S.filter === 'all' ? 'on' : ''}" data-f="all">All ${items.length}</button>${CATS.filter(([k]) => counts[k]).map(([k, n]) => `<button class="chip ${S.filter === k ? 'on' : ''}" data-f="${k}">${n} ${counts[k]}</button>`).join('')}</div>
-    <details class="cf" ${S.cfOpen ? 'open' : ''}><summary>Sort &amp; filter ▾ <span class="small">· ${esc([{ new: 'Newest', mine: 'Favourites & rating', fit: 'Palette fit', colour: 'Light to dark', worn: 'Least worn' }[S.sort || 'new'], S.group !== 'type' ? 'by ' + (S.group === 'occ' ? 'occasion' : 'season') : '', fs ? (fs === '-' ? 'no season' : fs) : '', fo ? (fo === '-' ? 'no occasion' : fo) : '', S.showHidden ? 'incl. hidden' : ''].filter(Boolean).join(' · '))}</span></summary>
-    <div class="row" style="margin-top:4px"><span class="small">Sort</span>${[['new', 'Newest'], ['mine', 'Favourites & rating'], ['fit', 'Palette fit'], ['colour', 'Light to dark'], ['worn', 'Least worn']].map(([k, n]) => `<button class="chip ${S.sort === k ? 'on' : ''}" data-s="${k}">${n}</button>`).join('')}
+    <details class="cf" ${S.cfOpen ? 'open' : ''}><summary>Sort &amp; filter ▾ <span class="small">· ${esc([{ new: 'Newest', mine: 'Favourites & rating', fit: 'Palette fit', colour: 'Light to dark', worn: 'Least worn', cpw: 'Cost per wear' }[S.sort || 'new'], S.group !== 'type' ? 'by ' + (S.group === 'occ' ? 'occasion' : 'season') : '', fs ? (fs === '-' ? 'no season' : fs) : '', fo ? (fo === '-' ? 'no occasion' : fo) : '', S.showHidden ? 'incl. hidden' : ''].filter(Boolean).join(' · '))}</span></summary>
+    <div class="row" style="margin-top:4px"><span class="small">Sort</span>${[['new', 'Newest'], ['mine', 'Favourites & rating'], ['fit', 'Palette fit'], ['colour', 'Light to dark'], ['worn', 'Least worn'], ['cpw', 'Cost per wear']].map(([k, n]) => `<button class="chip ${S.sort === k ? 'on' : ''}" data-s="${k}">${n}</button>`).join('')}
     <button class="chip ${S.showHidden ? 'on' : ''}" id="hid">Show "don't suggest"</button></div>
     <div class="row" style="margin-top:8px"><span class="small">Group by</span>${[['type', 'Type'], ['season', 'Season'], ['occ', 'Occasion']].map(([k, n]) => `<button class="chip ${S.group === k ? 'on' : ''}" data-gb="${k}">${n}</button>`).join('')}</div>
     <div class="chips scroll" style="margin-top:8px"><span class="small" style="align-self:center;flex:none">Season</span>${[['', 'Any'], ...SEASONS.map(x => [x, x]), ['-', 'Not set']].map(([k, n]) => `<button class="chip ${(fs || '') === k ? 'on' : ''}" data-fs="${k}">${n}</button>`).join('')}</div>
@@ -149,6 +152,8 @@ async function renderCloset() {
     ${!prof && S.items.length ? `<p class="small" style="margin-top:10px">Add your palette under "Colour &amp; me" to see scores.</p>` : ''}
     ${body}`;
   view.querySelectorAll('[data-ct]').forEach(b => b.onclick = () => { S.ctab = b.dataset.ct; render(); });
+  $('#nudgeBk') && ($('#nudgeBk').onclick = saveBackup);
+  $('#allBack') && ($('#allBack').onclick = async () => { for (const it of wash) { it.status = null; await db.put('items', it); } toast('Back in the closet'); render(); });
   view.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { S.filter = b.dataset.f; render(); });
   view.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { S.sort = b.dataset.s; render(); });
   view.querySelector('details.cf').ontoggle = e => { S.cfOpen = e.target.open; };
@@ -176,16 +181,18 @@ function wornMaps() {
   }
   return { items, outfits, count };
 }
+// Season from the date (Vancouver), unless you've set one.
+const seasonByDate = () => ['Winter', 'Winter', 'Spring', 'Spring', 'Spring', 'Summer', 'Summer', 'Summer', 'Fall', 'Fall', 'Fall', 'Winter'][new Date().getMonth()];
+// Weather, rain and season stay as you last set them; the occasion is guessed fresh each day.
 function todayCtx() {
-  const c = S.meta.today;
-  if (c && c.date === todayStr()) return c;
+  const c = S.meta.today || {};
   const now = new Date(), wd = now.getDay(), h = now.getHours();
   const has = o => S.meta.occasions.includes(o);
-  let occ = (wd >= 1 && wd <= 5 && h < 16 && has('Work')) ? 'Work' : has('Regular casual') ? 'Regular casual' : S.meta.occasions[0];
-  const t = [3, 3, 3, 3, 2, 1, 1, 1, 2, 3, 3, 3][now.getMonth()];
-  return { date: todayStr(), occ, t: c?.t ?? t, rain: c?.rain ?? false, guessed: true };
+  const guessOcc = (wd >= 1 && wd <= 5 && h < 16 && has('Work')) ? 'Work' : has('Regular casual') ? 'Regular casual' : S.meta.occasions[0];
+  const sameDay = c.date === todayStr();
+  return { date: todayStr(), occ: sameDay && c.occ ? c.occ : guessOcc, guessed: !(sameDay && c.occ), t: c.t ?? [3, 3, 3, 3, 2, 1, 1, 1, 2, 3, 3, 3][now.getMonth()], rain: c.rain ?? false, season: c.season || null, seasonNow: c.season || seasonByDate() };
 }
-const ctxFor = c => ({ occ: c.occ, t: c.t, rain: c.rain, prof: profile(), contrast: contrast(), season: S.meta.season || '' });
+const ctxFor = c => ({ occ: c.occ, t: c.t, rain: c.rain, seasonNow: c.seasonNow || seasonByDate(), prof: profile(), contrast: contrast(), season: S.meta.season || '', ownPairs: S.meta.pairs || [], worn: wornMaps().items });
 const byId = () => new Map(S.items.map(i => [i.id, LI(i)]));
 const outfitPieces = (o, M = byId()) => [...o.base, o.chosen?.layer, o.chosen?.shoes, o.chosen?.bag, o.chosen?.hair, ...(o.chosen?.acc || [])].filter(Boolean).map(id => M.get(id)).filter(Boolean);
 
@@ -225,12 +232,15 @@ async function analysePhoto(p) {
   S.model = null;
 }
 
+// The outfit's picture: your cropped cover if you made one, else its first photo.
+const coverOf = o => o?.coverKey || o?.photos?.[o.cover || 0]?.key || o?.photos?.[0]?.key || null;
 async function collage(ids, photoKey) {
   const order = ['coat', 'jacket', 'sweater', 'top', 'dress', 'pants', 'skirt', 'shoes', 'bag', 'accessory'];
   const M = byId(), ps = ids.map(id => M.get(id)).filter(Boolean).sort((a, b) => order.indexOf(a.category) - order.indexOf(b.category));
   const th = await Promise.all(ps.map(p => imgURL(p.id + '_thumb')));
   const photo = photoKey ? await imgURL(photoKey) : '';
-  return `<div class="collage">${photo ? `<img class="me" src="${photo}" alt="Photo of you in this outfit">` : ''}<div class="pcs">${ps.map((p, i) => `<img src="${th[i]}" alt="${esc(CATNAME[p.realCat || p.category])}">`).join('')}</div></div>`;
+  if (photo) return `<div class="collage"><img class="cover" src="${photo}" alt="Photo of you in this outfit"></div>`;
+  return `<div class="collage"><div class="pcs">${ps.map((p, i) => `<img src="${th[i]}" alt="${esc(CATNAME[p.realCat || p.category])}">`).join('')}</div></div>`;
 }
 const partsHTML = r => `<div class="parts">${[['Harmony', r.parts.harmony], ['Palette', r.parts.palette], ['Dressiness', r.parts.dress], ['Contrast', r.parts.contrast], ['Styling', r.parts.style]].filter(([, v]) => v != null).map(([n, v]) => `<span><b class="${klass(v)}">${v}</b> ${n}</span>`).join('')}</div>`;
 
@@ -239,14 +249,19 @@ async function renderOutfits() {
   S.otab ||= 'today';
   $('#headx').innerHTML = `<button class="btn sm" id="newOutfit">+ Outfit</button>`;
   $('#newOutfit').onclick = newOutfitSheet;
-  const tabs = `<div class="chips" style="margin-bottom:6px">${[['today', 'Today'], ['saved', `Saved ${S.outfits.length}`]].map(([k, n]) => `<button class="chip ${S.otab === k ? 'on' : ''}" data-ot="${k}">${n}</button>`).join('')}</div>`;
+  const tabs = `<div class="chips" style="margin-bottom:6px">${[['today', 'Today'], ['plan', 'Week'], ['saved', `Saved ${S.outfits.length}`], ['worn', 'Worn'], ['trip', 'Trip']].map(([k, n]) => `<button class="chip ${S.otab === k ? 'on' : ''}" data-ot="${k}">${n}</button>`).join('')}</div>`;
+  const bindTabs = () => view.querySelectorAll('[data-ot]').forEach(b => b.onclick = () => { S.otab = b.dataset.ot; render(); });
   if (S.otab === 'saved') return renderSaved(tabs);
+  if (S.otab === 'plan') { await renderPlan(tabs); return bindTabs(); }
+  if (S.otab === 'trip') { await renderTrip(tabs); return bindTabs(); }
+  if (S.otab === 'worn') { await renderWorn(tabs); return bindTabs(); }
   const c = todayCtx(), ctx = ctxFor(c);
   const W = wornMaps(), M = byId();
   const skipToday = S.meta.skipToday?.date === todayStr() ? new Set(S.meta.skipToday.ids) : new Set();
-  const saved = OF.rankSaved(S.outfits.filter(o => !skipToday.has(o.id)), M, ctx, W.outfits).map(x => { const L = learnedFor(outfitPieces(x.o, M), x.o.photos?.find(p => p.analysis)?.analysis); x.rank += (L ? 0.4 * (L.score - 50) : 0) + itemPref(outfitPieces(x.o, M)); return x; }).sort((a, b) => b.rank - a.rank).slice(0, 3);
+  const saved = OF.rankSaved(S.outfits.filter(o => !skipToday.has(o.id) && (!S.around || outfitPieces(o, M).some(p => p.id === S.around) || Object.values(o.slots || {}).flat().includes(S.around))), M, ctx, W.outfits).map(x => { const L = learnedFor(outfitPieces(x.o, M), x.o.photos?.find(p => p.analysis)?.analysis); x.rank += (L ? 0.4 * (L.score - 50) : 0) + itemPref(outfitPieces(x.o, M)); return x; }).sort((a, b) => b.rank - a.rank).slice(0, 3);
   const skip = new Set([...S.outfits.map(OF.outfitSig), ...(S.meta.rejected || [])]);
-  const fresh = OF.newCombos(Litems(), ctx, skip, W.items, 8);
+  const around = S.around ? M.get(S.around) : null; if (S.around && !around) S.around = null;
+  const fresh = OF.newCombos(Litems(), { ...ctx, must: around?.id }, skip, W.items, 8);
   for (const f of fresh) { f.learned = learnedFor([...f.base, f.layer, f.shoes].filter(Boolean).map(id => M.get(id))); f.rank = f.score + (f.learned ? 0.4 * (f.learned.score - 50) : 0) + itemPref([...f.base, f.layer, f.shoes].map(id => M.get(id))); f.favs = [...f.base, f.layer, f.shoes].map(id => M.get(id)).filter(p => p?.fav).length; }
   fresh.sort((a, b) => b.rank - a.rank); fresh.length = Math.min(fresh.length, 5);
   for (const sv of saved) { sv.learned = learnedFor(outfitPieces(sv.o, M), sv.o.photos?.find(p => p.analysis)?.analysis); }
@@ -254,23 +269,32 @@ async function renderOutfits() {
   const LL = Litems(), enough = LL.some(i => i.category === 'dress') || (LL.some(i => ['top', 'sweater'].includes(i.category)) && LL.some(i => ['pants', 'skirt'].includes(i.category)));
   view.innerHTML = `${tabs}
     <div class="tagrow"><label>Occasion${c.guessed ? ' <span class="pill">guessed</span>' : ''}</label><div class="chips scroll">${S.meta.occasions.map(o => `<button class="chip ${c.occ === o ? 'on' : ''}" data-occx="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>
-    <div class="tagrow"><label>Weather</label><div class="chips">${OF.WEATHER.map(([, n, r], i) => `<button class="chip ${c.t === i ? 'on' : ''}" data-wx="${i}">${n} <span class="tag">${r}</span></button>`).join('')}<button class="chip ${c.rain ? 'on' : ''}" id="rainx">Rain</button></div></div>
+    <div class="tagrow"><label>Season ${c.season ? '' : '<span class="pill">from the date</span>'}</label><div class="chips">${SEASONS.map(x => `<button class="chip ${c.seasonNow === x ? 'on' : ''}" data-sn="${x}">${x}</button>`).join('')}${c.season ? '<button class="chip ghostchip" data-sn="">Use the date</button>' : ''}</div></div>
+    <div class="tagrow"><label>Weather <span class="small">· stays until you change it</span></label><div class="chips">${OF.WEATHER.map(([, n, r], i) => `<button class="chip ${c.t === i ? 'on' : ''}" data-wx="${i}">${n} <span class="tag">${r}</span></button>`).join('')}<button class="chip ${c.rain ? 'on' : ''}" id="rainx">Rain</button></div></div>
+    ${around ? `<div class="card around"><img src="${await imgURL(around.id + '_thumb')}" alt=""><div class="grow"><b>Built around ${esc(around.name || CATNAME[around.realCat || around.category]?.toLowerCase() || 'this piece')}</b><p class="small">Every suggestion below includes it.</p></div><button class="btn sm" id="clearAround">Clear</button></div>` : `<button class="btn sm" id="pickAround" style="margin:4px 0 6px">Build around a piece…</button>`}
     ${!enough ? `<p class="empty">Add a few tops and bottoms (or dresses) to your closet and suggestions will show here.</p>` : ''}
+    ${S.meta.plan?.[todayStr()]?.ids ? `<h2>Planned for today</h2><div class="card" id="plannedToday"></div>` : ''}
     ${saved.length ? `<h2>Your outfits</h2><div id="savedList"></div>` : ''}
     ${enough ? `<h2>New combinations</h2>${fresh.length ? '<div id="freshList"></div>' : `<p class="small">Nothing new fits this occasion and weather yet. Try another weather setting, or tag more items for ${esc(c.occ)}.</p>`}` : ''}
     <p class="small" style="margin-top:14px">The big number is the fixed logic: colour harmony, palette, dressiness, contrast and styling rules. "From your ratings" is learned only from your own star ratings and is shown separately; it nudges the order once there are ${LR.MIN_EXAMPLES}+ ratings.</p>`;
-  const setC = patch => { S.meta.today = { ...c, ...patch, guessed: false, date: todayStr() }; saveMeta('today'); const y = scrollY; renderOutfits().then(() => scrollTo(0, y)); };
+  const setC = patch => { const keepOcc = patch.occ ?? (c.guessed ? null : c.occ); S.meta.today = { t: c.t, rain: c.rain, season: c.season, ...patch, occ: keepOcc, date: todayStr() }; saveMeta('today'); const y = scrollY; renderOutfits().then(() => scrollTo(0, y)); };
   view.querySelectorAll('[data-ot]').forEach(b => b.onclick = () => { S.otab = b.dataset.ot; render(); });
   view.querySelectorAll('[data-occx]').forEach(b => b.onclick = () => setC({ occ: b.dataset.occx }));
   view.querySelectorAll('[data-wx]').forEach(b => b.onclick = () => setC({ t: +b.dataset.wx }));
+  view.querySelectorAll('[data-sn]').forEach(b => b.onclick = () => setC({ season: b.dataset.sn || null }));
   $('#rainx').onclick = () => setC({ rain: !c.rain });
+  $('#clearAround') && ($('#clearAround').onclick = () => { S.around = null; renderOutfits(); });
+  $('#pickAround') && ($('#pickAround').onclick = () => aroundSheet());
+  const pt = $('#plannedToday');
+  if (pt) { const p = S.meta.plan[todayStr()]; pt.innerHTML = `${await collage(p.ids)}<div class="row" style="margin-top:8px"><button class="btn sm pri" id="ptWear">Wearing it today</button><button class="btn sm" id="ptWeek">See the week</button></div>`;
+    $('#ptWear').onclick = async () => { const o = await saveCombo(p.combo, c); logWear(o, p.ids); }; $('#ptWeek').onclick = () => { S.otab = 'plan'; render(); }; }
   const sl = $('#savedList');
   if (sl) for (const r of saved) {
     const o = r.o, ids = [...outfitPieces(o).map(p => p.id), r.todayLayer].filter(Boolean);
     const el = document.createElement('div'); el.className = 'card';
-    el.innerHTML = `${await collage(ids, o.photos?.[0]?.key)}
+    el.innerHTML = `${await collage(ids, coverOf(o))}
       <div class="row" style="margin-top:8px"><b class="grow">${esc(o.name || (o.occasions || []).join(', ') || 'Saved outfit')}</b>${o.rating ? `<span class="small">${'★'.repeat(o.rating)}</span>` : ''}<b class="${klass(r.score)}" style="font-size:22px">${r.score}</b></div>
-      ${partsHTML(r)}${learnedHTML(r.learned)}<p class="small">${esc(r.reasons.join(' · '))}${r.todayLayer ? ' · adds a layer from its swaps for today' : ''}${(() => { const t = o.hair ? `Hair: ${o.hair.toLowerCase()}` : hairTip(o, outfitPieces(o)); return t ? ' · ' + esc(t) : ''; })()}${W.outfits.has(o.id) ? ` · last worn ${W.outfits.get(o.id) === 0 ? 'today' : W.outfits.get(o.id) + ' days ago'}` : ''}</p>
+      ${partsHTML(r)}${learnedHTML(r.learned)}<p class="small">${esc(r.reasons.join(' · '))}${r.todayLayer ? ' · adds a layer from its swaps for today' : ''}${(() => { const t = o.hair ? `Hair: ${o.hair.toLowerCase()}` : hairTip(o, outfitPieces(o)); return t ? ' · ' + esc(t) : ''; })()}${W.outfits.has(o.id) ? ` · last worn ${W.outfits.get(o.id) === 0 ? 'today' : W.outfits.get(o.id) + ' days ago'}${(() => { const w = S.wears.filter(x => x.outfitId === o.id && x.note).sort((a, b) => b.date.localeCompare(a.date))[0]; return w ? ` (${esc(w.note)})` : ''; })()}` : ''}</p>
       <div class="row"><button class="btn sm pri" data-a="wear">Wearing it today</button><button class="btn sm" data-a="open">Open / swap</button><button class="btn sm ghost" data-a="skip">Not today</button></div>`;
     el.querySelector('[data-a=wear]').onclick = () => logWear(o, ids);
     el.querySelector('[data-a=open]').onclick = () => openOutfit(o);
@@ -279,11 +303,11 @@ async function renderOutfits() {
   }
   const fl = $('#freshList');
   if (fl) for (const [i, r] of fresh.entries()) {
-    const ids = [...r.base, r.layer, r.shoes, r.hair].filter(Boolean);
+    const ids = [...r.base, r.layer, r.shoes, r.bag, ...(r.acc || []), r.hair].filter(Boolean);
     const el = document.createElement('div'); el.className = 'card';
     el.innerHTML = `${await collage(ids)}
-      <div class="row" style="margin-top:8px"><b class="grow">${esc(ids.filter(id => M.get(id)?.category !== 'hair').map(id => colourName(hexToLab(M.get(id)?.colours?.[0]?.hex || '#888888'))).slice(0, 3).join(', '))}</b><b class="${klass(r.score)}" style="font-size:22px">${r.score}</b></div>
- ${r.hair ? `<p class="small">Hair: ${esc(M.get(r.hair)?.name || 'your hairstyle')}</p>` : ''}
+      <div class="row" style="margin-top:8px"><b class="grow">${esc(ids.filter(id => !['hair', 'accessory', 'bag', 'shoes'].includes(M.get(id)?.category)).map(id => colourName(hexToLab(M.get(id)?.colours?.[0]?.hex || '#888888'))).slice(0, 3).join(', '))}</b><b class="${klass(r.score)}" style="font-size:22px">${r.score}</b></div>
+ ${r.hair ? `<p class="small">Hair: ${esc(M.get(r.hair)?.name || 'your hairstyle')}</p>` : ''}${r.accNotes?.length ? `<p class="small">${esc(r.accNotes.join(' · '))}</p>` : ''}
       ${partsHTML(r)}${learnedHTML(r.learned)}<p class="small">${r.favs ? `${r.favs === 1 ? 'includes a favourite' : `includes ${r.favs} favourites`} · ` : ''}${esc(r.reasons.join(' · '))}</p>
       <div class="row"><button class="btn sm pri" data-a="wear">Wearing it today</button><button class="btn sm" data-a="save">Save</button><button class="btn sm" data-a="open">Swap pieces</button><button class="btn sm ghost" data-a="no">Not for me</button></div>`;
     el.querySelector('[data-a=wear]').onclick = async () => { const o = await saveCombo(r, c); logWear(o, ids); };
@@ -293,33 +317,39 @@ async function renderOutfits() {
     fl.append(el);
   }
 }
+function aroundSheet() {
+  const list = S.items.filter(i => !i.hidden);
+  sheet(`<h2>Build around a piece</h2><p class="small">Pick one piece and the app fills in the rest for today's occasion and weather.</p>
+    <div class="grid" style="margin-top:10px">${list.map(i => `<button class="tile" data-ar="${esc(i.id)}"><img data-img="${esc(i.id)}_thumb" alt="">${i.fav ? '<span class="heart">♥</span>' : ''}${i.name ? `<span class="iname">${esc(i.name)}</span>` : ''}</button>`).join('') || '<p class="small">Add some clothes first.</p>'}</div>`, async (el, close) => {
+    el.querySelectorAll('[data-ar]').forEach(b => b.onclick = () => { S.around = b.dataset.ar; close(); S.tab = 'outfits'; S.otab = 'today'; S.stack = []; render(); });
+    for (const im of el.querySelectorAll('img[data-img]')) im.src = await imgURL(im.dataset.img);
+  });
+}
 function comboToOutfit(r, c) {
-  return { id: uid(), created: Date.now(), base: [...r.base], chosen: { layer: r.layer, shoes: r.shoes, bag: null, acc: [], hair: r.hair || null },
-    slots: { layer: [...r.options.layer], shoes: [...r.options.shoes], bag: [...r.options.bag], acc: [...r.options.acc], hair: [...(r.options.hair || [])] }, occasions: [c.occ], photos: [], rating: null, name: '', notes: '' };
+  return { id: uid(), created: Date.now(), base: [...r.base], chosen: { layer: r.layer, shoes: r.shoes, bag: r.bag || null, acc: [...(r.acc || [])], hair: r.hair || null },
+    slots: { layer: [...r.options.layer], shoes: [...r.options.shoes], bag: [...r.options.bag], acc: [...r.options.acc], hair: [...(r.options.hair || [])] }, occasions: [c.occ], weather: [c.t], seasons: [c.seasonNow || seasonByDate()], photos: [], rating: null, name: '', notes: '' };
 }
 async function saveCombo(r, c) { const o = comboToOutfit(r, c); await db.put('outfits', o); S.outfits.unshift(o); return o; }
-async function logWear(o, ids) {
-  const w = { id: uid(), date: todayStr(), outfitId: o?.id || null, items: [...new Set(ids)] };
-  await db.put('wears', w); S.wears.push(w);
-  for (const id of w.items) { const it = S.items.find(i => i.id === id); if (it) { it.lastWorn = w.date; it.wornCount = (it.wornCount || 0) + 1; await db.put('items', it); } }
-  toast('Logged as worn today'); if (S.tab === 'outfits') renderOutfits();
-}
 
 async function renderSaved(tabs) {
   const groups = [...S.meta.occasions, 'No occasion set'];
-  const by = g => S.outfits.filter(o => g === 'No occasion set' ? !o.occasions?.length : o.occasions?.includes(g));
+  if (S.sseason == null) S.sseason = '';
+  const sf = o => !S.sseason || (S.sseason === '-' ? !o.seasons?.length && !o.weather?.length : (o.seasons || []).includes(S.sseason) || (o.weather || []).some(t => OF.seasonsFor(t).includes(S.sseason) && !o.seasons?.length));
+  const by = g => S.outfits.filter(sf).filter(o => g === 'No occasion set' ? !o.occasions?.length : o.occasions?.includes(g));
   S.sfilter ||= 'all';
   const shown = S.sfilter === 'all' ? groups.filter(g => by(g).length) : [S.sfilter];
   view.innerHTML = `${tabs}${!S.outfits.length ? `<p class="empty">No saved outfits yet. Save one from Today, or tap "+ Outfit" to put one together or start from a photo of you.</p>` : `
+    <div class="chips scroll" style="margin-bottom:6px"><span class="small" style="align-self:center;flex:none">Season</span>${[['', 'Any'], ...SEASONS.map(x => [x, x]), ['-', 'Not set']].map(([k, n]) => `<button class="chip ${S.sseason === k ? 'on' : ''}" data-ssn="${k}">${n}</button>`).join('')}</div>
     <div class="chips scroll"><button class="chip ${S.sfilter === 'all' ? 'on' : ''}" data-sf="all">All</button>${groups.filter(g => by(g).length).map(g => `<button class="chip ${S.sfilter === g ? 'on' : ''}" data-sf="${esc(g)}">${esc(g)} ${by(g).length}</button>`).join('')}</div>
     ${shown.map((g, gi) => `<h2>${esc(g)}</h2><div class="grid2" data-g="${gi}"></div>`).join('')}`}`;
   view.querySelectorAll('[data-ot]').forEach(b => b.onclick = () => { S.otab = b.dataset.ot; render(); });
   view.querySelectorAll('[data-sf]').forEach(b => b.onclick = () => { S.sfilter = b.dataset.sf; render(); });
+  view.querySelectorAll('[data-ssn]').forEach(b => b.onclick = () => { S.sseason = b.dataset.ssn; render(); });
   for (const [gi, g] of shown.entries()) {
     const box = view.querySelector(`[data-g="${gi}"]`);
     for (const o of by(g)) {
       const el = document.createElement('button'); el.className = 'ocard';
-      el.innerHTML = `${await collage(outfitPieces(o).map(p => p.id), o.photos?.[0]?.key)}<span class="small">${esc(o.name || '')}${o.rating ? ' ' + '★'.repeat(o.rating) : ''}</span>`;
+      el.innerHTML = `${await collage(outfitPieces(o).map(p => p.id), coverOf(o))}<span class="small">${esc(o.name || '')}${o.rating ? ' ' + '★'.repeat(o.rating) : ''}${o.weather?.length ? ' · ' + o.weather.map(t => OF.WEATHER[t][1]).join('/') : ''}${o.seasons?.length ? ' · ' + o.seasons.join('/') : ''}</span>`;
       el.onclick = () => openOutfit(o); box.append(el);
     }
   }
@@ -352,11 +382,14 @@ async function renderOutfit() {
   const slotRow = async ([k, label]) => {
     const opts = o.slots[k] || [];
     const isOn = id => k === 'acc' ? o.chosen.acc.includes(id) : o.chosen[k] === id;
-    return `<div class="tagrow"><label>${label} <span class="small">· tap to wear, ${k === 'acc' ? 'pick any' : 'one at a time'}</span></label><div class="slot">${(await Promise.all(opts.map(async id => M.get(id) ? `<button class="sthumb ${isOn(id) ? 'on' : ''}" data-slot="${k}" data-id="${id}">${await th(id)}</button>` : ''))).join('')}<button class="sthumb add" data-manage="${k}">${opts.length ? 'Edit' : '+ Add'}</button></div></div>`;
+    const fitWith = o.base.map(id => M.get(id)).concat(M.get(o.chosen.layer)).filter(Boolean);
+    const badge = id => { if (!['shoes', 'bag', 'acc'].includes(k) || !fitWith.length || !M.get(id)) return ''; const a = OF.accentScore(M.get(id), fitWith, ctxFor(c)); return `<span class="sbadge ${klass(a.score)}" title="${esc(a.reasons.join(', '))}">${a.score}</span>`; };
+    return `<div class="tagrow"><label>${label} <span class="small">· tap to wear, ${k === 'acc' ? 'pick any' : 'one at a time'}</span></label><div class="slot">${(await Promise.all(opts.map(async id => M.get(id) ? `<button class="sthumb ${isOn(id) ? 'on' : ''}" data-slot="${k}" data-id="${id}">${await th(id)}${badge(id)}</button>` : ''))).join('')}<button class="sthumb add" data-manage="${k}">${opts.length ? 'Edit' : '+ Add'}</button></div></div>`;
   };
   const __h = `
-    <button class="btn pri" id="tryOn" style="width:100%;margin:4px 0 8px">Try on and swap</button>
-    <div class="tagrow"><label>Photos of you in it</label><div class="slot">${(await Promise.all(o.photos.map(async (p, i) => `<div class="mephoto"><button class="phbtn" data-pv="${i}"><img src="${await imgURL(p.key)}" alt="Photo ${i + 1}">${p.analysis ? (p.analysis.error ? '<span class="phtag">No body found</span>' : p.analysis.face?.score != null ? `<span class="phtag"><i class="dot" style="background:${esc(p.analysis.face.hex)}"></i> face ${p.analysis.face.score}</span>` : '<span class="phtag">Analysed</span>') : '<span class="phtag">Analysing…</span>'}</button><div class="stars" data-pi="${i}">${[1, 2, 3, 4, 5].map(n => `<button data-pr="${n}" class="${p.rating >= n ? 'on' : ''}" aria-label="${n} stars">★</button>`).join('')}</div><button class="btn sm" data-pfind="${i}">Find pieces</button><button class="btn sm ghost danger" data-pdel="${i}">Remove</button></div>`))).join('')}<button class="sthumb add tall" id="addPh">+ Photo of me</button></div>
+    ${coverOf(o) ? `<div class="coverbig"><img src="${await imgURL(coverOf(o))}" alt="Outfit picture"></div>` : ''}
+    <div class="row" style="margin:4px 0 8px"><button class="btn pri grow" id="tryOn">Try on and swap</button><button class="btn" id="shareO">Share picture</button></div>
+    <div class="tagrow"><label>Photos of you in it</label><div class="slot">${(await Promise.all(o.photos.map(async (p, i) => `<div class="mephoto"><button class="phbtn" data-pv="${i}"><img src="${await imgURL(p.key)}" alt="Photo ${i + 1}">${p.analysis ? (p.analysis.error ? '<span class="phtag">No body found</span>' : p.analysis.face?.score != null ? `<span class="phtag"><i class="dot" style="background:${esc(p.analysis.face.hex)}"></i> face ${p.analysis.face.score}</span>` : '<span class="phtag">Analysed</span>') : '<span class="phtag">Analysing…</span>'}</button><div class="stars" data-pi="${i}">${[1, 2, 3, 4, 5].map(n => `<button data-pr="${n}" class="${p.rating >= n ? 'on' : ''}" aria-label="${n} stars">★</button>`).join('')}</div><button class="btn sm" data-pcrop="${i}">${(o.cover || 0) === i && o.coverKey ? 'Re-crop picture' : o.photos.length > 1 && (o.cover || 0) !== i ? 'Use as picture' : 'Crop picture'}</button><button class="btn sm" data-pfind="${i}">Find pieces</button><button class="btn sm ghost danger" data-pdel="${i}">Remove</button></div>`))).join('')}<button class="sthumb add tall" id="addPh">+ Photo of me</button></div>
       <p class="small">Rate how the outfit looks on you in each photo. Tap a photo to see the colour under your face and where hems and waistlines fall.</p></div>
     <div class="tagrow"><label>Main pieces <span class="small">· a top and a bottom, or a dress</span></label><div class="slot">${(await Promise.all(o.base.map(async id => M.get(id) ? `<div class="sthumb on">${await th(id)}</div>` : ''))).join('')}<button class="sthumb add" data-manage="base">${o.base.length ? 'Edit' : '+ From my closet'}</button>${o.photos.length ? `<button class="sthumb add" data-pfind="0">Find in my photo</button>` : ''}</div>
       ${!o.base.length ? `<p class="small">${o.photos.length ? '"Find in my photo" outlines what you\'re wearing in your photo, matches it to your closet, and lets you add anything new straight from the photo.' : 'Pieces come from your closet. If they\'re not in it yet, add a photo of you in the outfit and use "Find in my photo", or add them from the picker.'}</p>` : ''}</div>
@@ -365,6 +398,9 @@ async function renderOutfit() {
       <div><div class="small">From your ratings</div>${(() => { const L = learnedFor(pieces, o.photos.find(p => p.analysis)?.analysis); return L ? `<div class="score ${klass(L.score)}"><b>${L.score}</b></div><p class="small">${model().n} ratings so far</p>` : `<div class="score"><b style="color:var(--mute)">–</b></div><p class="small">Starts after ${LR.MIN_EXAMPLES} rated photos or outfits (${model().n} so far).</p>`; })()}</div></div><p class="small">${esc(r.reasons.join(' · '))}</p></div>` : ''}
     <div class="tagrow"><label>Your rating</label><div class="stars big">${[1, 2, 3, 4, 5].map(n => `<button data-or="${n}" class="${o.rating >= n ? 'on' : ''}" aria-label="${n} stars">★</button>`).join('')}</div></div>
     <div class="tagrow"><label>Hair with this outfit</label><div class="chips">${hairOpts().map(h => `<button class="chip ${o.hair === h ? 'on' : ''}" data-oh="${esc(h)}">${esc(h)}</button>`).join('')}<button class="chip ghostchip" id="addHair">+ Add</button></div>${(() => { const t = hairTip(o, pieces); return t ? `<p class="small" style="margin-top:6px">${esc(t)}</p>` : ''; })()}</div>
+    <div class="tagrow"><label>Weather it works for</label><div class="chips">${OF.WEATHER.map(([, n, rr], t) => `<button class="chip ${(o.weather || []).includes(t) ? 'on' : ''}" data-ow="${t}">${n} <span class="tag">${rr}</span></button>`).join('')}</div>
+      ${(() => { const sug = OF.weatherFit(o, M); return sug.length ? `<p class="small" style="margin-top:6px">From its pieces and layer swaps: ${sug.map(t => OF.WEATHER[t][1]).join(', ')}. ${JSON.stringify(sug) !== JSON.stringify([...(o.weather || [])].sort()) ? '<button class="btn sm" id="useWx">Use this</button>' : ''}</p>` : (o.base.length ? '<p class="small" style="margin-top:6px">Add warmth to its pieces (or a layer swap) for a suggestion.</p>' : ''); })()}</div>
+    <div class="tagrow"><label>Seasons</label><div class="chips">${SEASONS.map(x => `<button class="chip ${(o.seasons || []).includes(x) ? 'on' : ''}" data-os="${x}">${x}</button>`).join('')}</div></div>
     <div class="tagrow"><label>Occasions</label><div class="chips">${S.meta.occasions.map(x => `<button class="chip ${o.occasions.includes(x) ? 'on' : ''}" data-oo="${esc(x)}">${esc(x)}</button>`).join('')}</div></div>
     <div class="tagrow"><label for="oname">Name (optional)</label><input type="text" id="oname" value="${esc(o.name)}" placeholder="e.g. Teal knit + rust skirt"></div>
     <div class="tagrow"><label for="onotes">Notes</label><textarea id="onotes">${esc(o.notes)}</textarea></div>
@@ -380,11 +416,16 @@ async function renderOutfit() {
   }));
   view.querySelectorAll('[data-manage]').forEach(b => b.onclick = () => pickPieces(o, b.dataset.manage));
   view.querySelectorAll('[data-pr]').forEach(b => b.onclick = keep(() => { const p = o.photos[+b.closest('[data-pi]').dataset.pi]; p.rating = +b.dataset.pr; }));
-  view.querySelectorAll('[data-pdel]').forEach(b => b.onclick = keep(() => { o.photos.splice(+b.dataset.pdel, 1); }));
+  view.querySelectorAll('[data-pdel]').forEach(b => b.onclick = keep(() => { const i = +b.dataset.pdel; o.photos.splice(i, 1); if ((o.cover || 0) === i) { o.cover = 0; o.coverKey = null; } else if ((o.cover || 0) > i) o.cover--; }));
+  view.querySelectorAll('[data-pcrop]').forEach(b => b.onclick = () => cropSheet(o, +b.dataset.pcrop, () => { const y = scrollY; renderOutfit().then(() => scrollTo(0, y)); }));
   view.querySelectorAll('[data-or]').forEach(b => b.onclick = keep(() => { o.rating = o.rating === +b.dataset.or ? null : +b.dataset.or; }));
   $('#addHair').onclick = () => addOption('hair', () => renderOutfit());
+  view.querySelectorAll('[data-ow]').forEach(b => b.onclick = keep(() => { const t = +b.dataset.ow; o.weather = (o.weather || []).includes(t) ? o.weather.filter(x => x !== t) : [...(o.weather || []), t].sort(); }));
+  view.querySelectorAll('[data-os]').forEach(b => b.onclick = keep(() => { const x = b.dataset.os; o.seasons = (o.seasons || []).includes(x) ? o.seasons.filter(y => y !== x) : [...(o.seasons || []), x]; }));
+  $('#useWx') && ($('#useWx').onclick = keep(() => { o.weather = OF.weatherFit(o, M); const map = [['Summer'], ['Summer'], ['Spring', 'Fall'], ['Fall', 'Winter'], ['Winter']]; if (!o.seasons?.length) o.seasons = [...new Set(o.weather.flatMap(t => map[t]))]; }));
   view.querySelectorAll('[data-oh]').forEach(b => b.onclick = keep(() => { o.hair = o.hair === b.dataset.oh ? null : b.dataset.oh; S.model = null; }));
   view.querySelectorAll('[data-oo]').forEach(b => b.onclick = keep(() => { const x = b.dataset.oo; o.occasions = o.occasions.includes(x) ? o.occasions.filter(y => y !== x) : [...o.occasions, x]; }));
+  $('#shareO').onclick = () => { if (!o.base.length) { toast('Add the main pieces first'); return; } shareOutfit(o); };
   $('#tryOn').onclick = () => { if (!o.base.length) { toast('Add the main pieces first'); return; } S.tb = { o }; go('tryon'); };
   $('#addPh').onclick = async () => { const [f] = await pick('#photoIn'); if (!f) return; await addPhoto(o, f); renderOutfit(); };
   view.querySelectorAll('[data-pv]').forEach(b => b.onclick = () => { S.pv = { o, i: +b.dataset.pv }; go('photo'); });
@@ -397,7 +438,40 @@ async function renderOutfit() {
   $('#osave').onclick = async () => { if (await save()) { toast('Outfit saved'); history.back(); } };
   $('#owear').onclick = async () => { if (await save()) { await logWear(o, outfitPieces(o).map(p => p.id)); history.back(); } };
   $('#oback').onclick = () => history.back();
-  $('#odel') && ($('#odel').onclick = async () => { if (await ask('Delete this outfit?', 'The pieces stay in your closet. Photos attached to this outfit are removed.', 'Delete', 'Keep', true)) { for (const p of o.photos) await db.del('images', p.key); await db.del('outfits', o.id); S.outfits = S.outfits.filter(x => x.id !== o.id); history.back(); } });
+  $('#odel') && ($('#odel').onclick = async () => { if (await ask('Delete this outfit?', 'The pieces stay in your closet. Photos attached to this outfit are removed.', 'Delete', 'Keep', true)) { for (const p of o.photos) await db.del('images', p.key); if (o.coverKey) await db.del('images', o.coverKey); await db.del('outfits', o.id); S.outfits = S.outfits.filter(x => x.id !== o.id); history.back(); } });
+}
+
+// Crop the outfit picture: drag the frame, resize with the slider. Frame is 3:4 like the cards.
+async function cropSheet(o, i, done) {
+  const p = o.photos[i]; const b = await db.get('images', p.key); if (!b) return;
+  const im = await ML.loadImage(b, 1600), W = im.width, H = im.height, AR = 3 / 4;
+  let c = p.crop ? { ...p.crop } : (() => { const h = Math.min(H, W / AR); return { x: (W - h * AR) / 2, y: (H - h) / 2, h }; })();
+  const maxH = Math.min(H, W / AR);
+  sheet(`<h2>Outfit picture</h2><p class="small">Drag the frame over the part you want. Use the slider to make it bigger or smaller.</p>
+    <div style="position:relative;touch-action:none"><canvas id="cropCv" style="width:100%;display:block;border-radius:10px"></canvas></div>
+    <label class="small" for="cropSz" style="display:block;margin-top:10px">Frame size</label><input type="range" id="cropSz" min="20" max="100" value="${Math.round(c.h / maxH * 100)}" style="width:100%">
+    <div class="row" style="margin-top:12px"><span class="grow"></span><button class="btn" id="cropC">Cancel</button><button class="btn pri" id="cropS">Use as picture</button></div>`, (el, close) => {
+    const cv = el.querySelector('#cropCv'); cv.width = W; cv.height = H; const x = cv.getContext('2d');
+    const clamp = () => { c.h = Math.min(maxH, Math.max(maxH * 0.2, c.h)); c.x = Math.min(W - c.h * AR, Math.max(0, c.x)); c.y = Math.min(H - c.h, Math.max(0, c.y)); };
+    const draw = () => { clamp(); x.drawImage(im, 0, 0); x.fillStyle = 'rgba(0,0,0,.5)'; const w = c.h * AR;
+      x.fillRect(0, 0, W, c.y); x.fillRect(0, c.y + c.h, W, H - c.y - c.h); x.fillRect(0, c.y, c.x, c.h); x.fillRect(c.x + w, c.y, W - c.x - w, c.h);
+      x.strokeStyle = '#fff'; x.lineWidth = Math.max(2, W / 200); x.strokeRect(c.x, c.y, w, c.h); };
+    draw();
+    let drag = null;
+    cv.addEventListener('pointerdown', e => { const r = cv.getBoundingClientRect(), k = W / r.width; drag = { px: e.clientX, py: e.clientY, x: c.x, y: c.y, k }; cv.setPointerCapture(e.pointerId); });
+    cv.addEventListener('pointermove', e => { if (!drag) return; c.x = drag.x + (e.clientX - drag.px) * drag.k; c.y = drag.y + (e.clientY - drag.py) * drag.k; draw(); });
+    const up = () => { drag = null; }; cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+    el.querySelector('#cropSz').oninput = e => { const cx = c.x + c.h * AR / 2, cy = c.y + c.h / 2; c.h = maxH * e.target.value / 100; c.x = cx - c.h * AR / 2; c.y = cy - c.h / 2; draw(); };
+    el.querySelector('#cropC').onclick = close;
+    el.querySelector('#cropS').onclick = async () => {
+      const out = ML.canvas(600, 800); out.getContext('2d').drawImage(im, c.x, c.y, c.h * AR, c.h, 0, 0, 600, 800);
+      const key = 'cov_' + uid(); await db.put('images', await ML.toBlob(out, 'image/jpeg', 0.88), key);
+      if (o.coverKey) { await db.del('images', o.coverKey); dropURL(o.coverKey); }
+      p.crop = c; o.cover = i; o.coverKey = key;
+      if (!S.od?.isNew) { await db.put('outfits', o); const j = S.outfits.findIndex(z => z.id === o.id); if (j >= 0) S.outfits[j] = o; }
+      close(); toast('Outfit picture updated'); done?.();
+    };
+  });
 }
 
 // Photo analysis view
@@ -494,6 +568,8 @@ async function renderGaps(head) {
   view.innerHTML = `${head}
     ${S.items.length < 4 ? '<p class="empty">Add more of your closet and this fills in.</p>' : `
     <div class="card"><div class="row small">${Object.entries({ Tops: R.counts.tops, Bottoms: R.counts.bottoms, Dresses: R.counts.dresses, Layers: R.counts.layers, Shoes: R.counts.shoes }).map(([k, v]) => `<span><b style="font-size:20px;color:var(--ink)">${v}</b> ${k}</span>`).join(' · ')}</div></div>
+    <h2>Capsule for ${esc(todayCtx().seasonNow)}</h2><div class="chips">${[10, 15, 20].map(n => `<button class="chip ${(S.capN || 12) === n ? 'on' : ''}" data-cap="${n}">${n} pieces</button>`).join('')}</div><div id="capsule"></div>
+    <h2>Let-go list</h2><div id="letgo"></div>
     <h2>Gaps</h2>${R.gaps.length ? R.gaps.map(g => `<p>• ${esc(g.text)}</p>`).join('') : '<p class="small">No obvious gaps.</p>'}
     <h2>One piece that would unlock the most</h2>
     ${R.ideas.length ? R.ideas.map(i => `<div class="sw"><span class="sq" style="background:${esc(i.hex)}"></span><div class="grow">${esc(i.text)}</div></div>`).join('') : `<p class="small">${profile() ? 'Needs a few tops and bottoms first.' : 'Set up your palette first: ideas are built from your swatches.'}</p>`}
@@ -510,8 +586,16 @@ async function renderGaps(head) {
     <h2>Base outfits by occasion</h2>${bars(R.occ.map(o => [o.o, o.n]), maxO)}
     <p class="small">"Base outfits" counts dresses plus every top and bottom pair that fits, before layers and shoes.</p>`}`;
   view.querySelectorAll('[data-ct]').forEach(b => b.onclick = () => { S.ctab = b.dataset.ct; render(); });
+  {
+    const n = S.capN || 12, sea = todayCtx().seasonNow, prof = profile(), con = contrast();
+    const C = OF.buildCapsule(Litems(), n, sea, GP.pairs, p => scoreItem(p, prof, con)?.score ?? 60);
+    const cap = $('#capsule'); if (cap) cap.innerHTML = C.pieces.length ? `<p class="small">These ${C.pieces.length} pieces make about ${C.outfits} top-and-bottom or dress outfits together for ${esc(sea.toLowerCase())}, picked for pieces that pair with the most others. Season comes from Outfits → Today.</p><div class="slot">${C.pieces.map(p => `<button class="sthumb" data-open="${esc(p.id)}"><img data-img="${esc(p.id)}_thumb" alt=""></button>`).join('')}</div>` : '<p class="small">Add more pieces for this season first.</p>';
+    view.querySelectorAll('[data-cap]').forEach(b => b.onclick = () => { S.capN = +b.dataset.cap; render(); });
+    const LG = letGoList(), lg = $('#letgo');
+    if (lg) lg.innerHTML = LG.length ? LG.map(x => `<div class="sw"><button class="sthumb" data-open="${esc(x.it.id)}" style="width:56px;height:70px"><img data-img="${esc(x.it.id)}_thumb" alt=""></button><div class="grow"><div>${esc(x.it.name || CATNAME[x.it.category] || 'Item')}</div><div class="small">${esc(x.why.join(' · '))}</div></div><button class="btn sm" data-keep="${esc(x.it.id)}">Keep</button></div>`).join('') + '<p class="small">Only a list to review. Tap Keep to stop seeing a piece here.</p>' : '<p class="small">Nothing to review right now.</p>';
+    view.querySelectorAll('[data-keep]').forEach(b => b.onclick = async () => { const it = S.items.find(i => i.id === b.dataset.keep); it.keep = true; await db.put('items', it); render(); });
+  }
   view.querySelectorAll('[data-open]').forEach(b => b.onclick = () => openItem(b.dataset.open));
-  // thumbs for mapped items keep their ids, so opening works the same
   for (const im of view.querySelectorAll('img[data-img]')) im.src = await imgURL(im.dataset.img);
 }
 
@@ -645,6 +729,206 @@ function newItemFromRegion(c, im) {
   ed.cut = ML.renderCutout(crop, mask); item.colours = ML.coloursFromCutout(crop, mask);
   go('edit');
   ML.guessType(ed.cut, mask).then(g => { ed.guess = g; if (!item.category && g.list[0]) item.category = g.list[0].type; ed.status = ''; if (S.ed === ed && S.tab === 'edit') { const y = scrollY; renderEdit(true); scrollTo(0, y); } }).catch(() => { ed.status = ''; });
+}
+
+// ---------- Extras: plan the week, packing list, wear calendar, share, status ----------
+const STATUS = [['', 'Available'], ['laundry', 'In the wash'], ['cleaner', 'At the cleaner'], ['repair', 'Needs repair']];
+const STATUS_SHORT = { laundry: 'Wash', cleaner: 'Cleaner', repair: 'Repair' };
+const dayStr = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const addDays = (n, from = new Date()) => { const d = new Date(from); d.setDate(d.getDate() + n); return d; };
+const nice = ds => new Date(ds + 'T12:00').toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric' });
+const guessOccFor = d => { const has = o => S.meta.occasions.includes(o), wd = d.getDay(); return wd >= 1 && wd <= 5 && has('Work') ? 'Work' : has('Daytime out') ? 'Daytime out' : S.meta.occasions[0]; };
+const comboIds = r => [...r.base, r.layer, r.shoes, r.bag, ...(r.acc || []), r.hair].filter(Boolean);
+
+// Log a wear, then ask (optionally) where/with whom, and whether the pieces go in the wash.
+async function logWear(o, ids, date = todayStr()) {
+  const w = { id: uid(), date, outfitId: o?.id || null, items: [...new Set(ids)], note: '' };
+  await db.put('wears', w); S.wears.push(w);
+  for (const id of w.items) { const it = S.items.find(i => i.id === id); if (it) { it.lastWorn = w.date; it.wornCount = (it.wornCount || 0) + 1; await db.put('items', it); } }
+  const M = byId(), washable = w.items.map(id => M.get(id)).filter(p => p && !['shoes', 'bag', 'accessory', 'hair'].includes(p.category));
+  sheet(`<h2>Logged as worn</h2><div class="tagrow"><label for="wNote">Where, or who with? (optional)</label><input type="text" id="wNote" placeholder="e.g. Sam's birthday, team meeting"></div>
+    ${washable.length ? `<label class="switch"><span>Put the clothes in the wash<br><span class="small">They stay out of suggestions until you mark them back.</span></span><input type="checkbox" id="wWash"></label>` : ''}
+    <div class="row" style="margin-top:12px"><span class="grow"></span><button class="btn" id="wSkip">Skip</button><button class="btn pri" id="wSave">Save</button></div>`, (el, close) => {
+    const done = async save => {
+      if (save) { w.note = el.querySelector('#wNote').value.trim(); await db.put('wears', w);
+        if (el.querySelector('#wWash')?.checked) for (const p of washable) { const it = S.items.find(i => i.id === p.id); it.status = 'laundry'; await db.put('items', it); } }
+      close(); if (S.tab === 'outfits') render();
+    };
+    el.querySelector('#wSkip').onclick = () => done(false); el.querySelector('#wSave').onclick = () => done(true);
+  });
+}
+
+// Plan the week
+const bindOtabs = () => view.querySelectorAll('[data-ot]').forEach(b => b.onclick = () => { S.otab = b.dataset.ot; render(); });
+function planCtx(ds, p) { const base = todayCtx(); return { ...base, occ: p.occ || guessOccFor(new Date(ds + 'T12:00')), t: p.t ?? base.t, rain: false }; }
+function planDay(ds, plan, n = 0) {
+  const p = plan[ds] ||= {};
+  const c = planCtx(ds, p), ctx = ctxFor(c);
+  // avoid tops/dresses used elsewhere this week, and bottoms used the day before or after
+  const other = Object.entries(plan).filter(([d]) => d !== ds && d >= todayStr());
+  const M = byId();
+  // strict: no top/dress twice in the week; relaxed (small closets): just not on neighbouring days
+  const avoidSet = strict => { const avoid = new Set(); for (const [d, q] of other) {
+    if (!q.ids) continue;
+    const near = Math.abs((new Date(d) - new Date(ds)) / 864e5) <= 1;
+    for (const id of q.ids) { const it = M.get(id); if (!it) continue; if ((strict || near) && ['top', 'sweater', 'dress'].includes(it.category) || (near && ['pants', 'skirt'].includes(it.category))) avoid.add(id); }
+  } return avoid; };
+  const run = strict => { const avoid = avoidSet(strict); return OF.newCombos(Litems().map(i => avoid.has(i.id) ? { ...i, hidden: true } : i), ctx, new Set(S.meta.rejected || []), wornMaps().items, 8); };
+  let list = run(true); if (!list.length) list = run(false);
+  if (!list.length) { p.ids = null; p.none = true; return; }
+  const r = list[n % list.length];
+  Object.assign(p, { occ: c.occ, t: c.t, ids: comboIds(r), base: r.base, combo: r, n, none: false });
+}
+async function renderPlan(tabs) {
+  S.meta.plan ||= {};
+  const plan = S.meta.plan;
+  for (const d of Object.keys(plan)) if (d < todayStr()) delete plan[d];
+  const days = [...Array(7)].map((_, i) => dayStr(addDays(i)));
+  view.innerHTML = `${tabs}<div class="row" style="margin:6px 0"><button class="btn pri" id="planAll">Fill the empty days</button><button class="btn" id="planClear">Clear the week</button></div>
+    <p class="small">Each day uses its occasion and weather. Tops and dresses aren't repeated within the week, and bottoms aren't worn two days running.</p><div id="planDays"></div>`;
+  bindOtabs();
+  const box = $('#planDays');
+  for (const ds of days) {
+    const p = plan[ds] || {}, c = planCtx(ds, p);
+    const el = document.createElement('div'); el.className = 'card';
+    el.innerHTML = `<div class="row"><b class="grow">${ds === todayStr() ? 'Today · ' : ''}${esc(nice(ds))}</b>
+        <select data-pocc>${S.meta.occasions.map(o => `<option ${o === c.occ ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>
+        <select data-pt>${OF.WEATHER.map(([, n], t) => `<option value="${t}" ${t === c.t ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+      ${p.ids ? await collage(p.ids) : `<p class="small" style="margin:10px 0">${p.none ? 'Nothing fits this day yet; try other weather or tag more pieces.' : 'Nothing planned.'}</p>`}
+      <div class="row" style="margin-top:6px"><button class="btn sm" data-a="sug">${p.ids ? 'Another' : 'Suggest'}</button>${p.ids ? '<button class="btn sm" data-a="open">Open / swap</button><button class="btn sm" data-a="save">Save outfit</button>' : ''}${ds === todayStr() && p.ids ? '<button class="btn sm pri" data-a="wear">Wearing it</button>' : ''}${p.ids ? '<button class="btn sm ghost" data-a="clr">Clear</button>' : ''}</div>`;
+    const keep = async () => { await saveMeta('plan'); const y = scrollY; await renderPlan(tabs); scrollTo(0, y); };
+    el.querySelector('[data-pocc]').onchange = e => { plan[ds] = { ...(plan[ds] || {}), occ: e.target.value }; if (plan[ds].ids) planDay(ds, plan, 0); keep(); };
+    el.querySelector('[data-pt]').onchange = e => { plan[ds] = { ...(plan[ds] || {}), t: +e.target.value }; if (plan[ds].ids) planDay(ds, plan, 0); keep(); };
+    el.querySelector('[data-a=sug]').onclick = () => { planDay(ds, plan, p.ids ? (p.n || 0) + 1 : 0); keep(); };
+    el.querySelector('[data-a=clr]') && (el.querySelector('[data-a=clr]').onclick = () => { delete plan[ds]; keep(); });
+    el.querySelector('[data-a=open]') && (el.querySelector('[data-a=open]').onclick = () => openOutfit(comboToOutfit(p.combo, c), true));
+    el.querySelector('[data-a=save]') && (el.querySelector('[data-a=save]').onclick = async () => { await saveCombo(p.combo, c); toast('Saved to your outfits'); });
+    el.querySelector('[data-a=wear]') && (el.querySelector('[data-a=wear]').onclick = async () => { const o = await saveCombo(p.combo, c); logWear(o, p.ids); });
+    box.append(el);
+  }
+  $('#planAll').onclick = async () => { for (const ds of days) if (!plan[ds]?.ids) planDay(ds, plan, 0); await saveMeta('plan'); renderPlan(tabs); };
+  $('#planClear').onclick = async () => { S.meta.plan = {}; await saveMeta('plan'); renderPlan(tabs); };
+}
+
+// Packing list
+async function renderTrip(tabs) {
+  const T = S.meta.trip ||= { days: 4, temps: [todayCtx().t], occs: [S.meta.occasions.includes('Daytime out') ? 'Daytime out' : S.meta.occasions[0]], packed: {}, result: null };
+  view.innerHTML = `${tabs}
+    <div class="tagrow"><label>Days</label><div class="row"><button class="btn sm" id="tdM">−</button><b style="min-width:2em;text-align:center">${T.days}</b><button class="btn sm" id="tdP">+</button></div></div>
+    <div class="tagrow"><label>Weather there (pick any)</label><div class="chips">${OF.WEATHER.map(([, n, rr], t) => `<button class="chip ${T.temps.includes(t) ? 'on' : ''}" data-tt="${t}">${n} <span class="tag">${rr}</span></button>`).join('')}</div></div>
+    <div class="tagrow"><label>Occasions on the trip (pick any)</label><div class="chips">${S.meta.occasions.map(o => `<button class="chip ${T.occs.includes(o) ? 'on' : ''}" data-to="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>
+    <button class="btn pri" id="tripGo" style="width:100%">Make my packing list</button>
+    <div id="tripOut"></div>`;
+  bindOtabs();
+  const save = async () => { await saveMeta('trip'); renderTrip(tabs); };
+  $('#tdM').onclick = () => { T.days = Math.max(1, T.days - 1); save(); };
+  $('#tdP').onclick = () => { T.days = Math.min(21, T.days + 1); save(); };
+  view.querySelectorAll('[data-tt]').forEach(b => b.onclick = () => { const t = +b.dataset.tt; T.temps = T.temps.includes(t) ? T.temps.filter(x => x !== t) : [...T.temps, t]; save(); });
+  view.querySelectorAll('[data-to]').forEach(b => b.onclick = () => { const o = b.dataset.to; T.occs = T.occs.includes(o) ? T.occs.filter(x => x !== o) : [...T.occs, o]; save(); });
+  $('#tripGo').onclick = async () => {
+    if (!T.temps.length || !T.occs.length) { toast('Pick weather and at least one occasion'); return; }
+    const packed = new Set(), days = [], items = Litems();
+    let prevTop = null;
+    for (let i = 0; i < T.days; i++) {
+      const occ = T.occs[i % T.occs.length], t = T.temps[i % T.temps.length];
+      const ctx = ctxFor({ ...todayCtx(), occ, t, rain: false });
+      const cands = OF.newCombos(items, ctx, new Set(), new Map(), 10);
+      let best = null;
+      for (const r of cands) {
+        const ids = comboIds(r).filter(id => byId().get(id)?.category !== 'hair');
+        const fresh = ids.filter(id => !packed.has(id)).length;
+        const v = r.score - 14 * fresh - (r.base.includes(prevTop) ? 40 : 0);
+        if (!best || v > best.v) best = { v, r, ids };
+      }
+      if (!best) { days.push({ occ, t, ids: null }); continue; }
+      best.ids.forEach(id => packed.add(id)); prevTop = best.r.base[0];
+      days.push({ occ, t, ids: best.ids });
+    }
+    T.result = { days, pack: [...packed] }; T.packed = {}; await saveMeta('trip'); renderTrip(tabs);
+  };
+  const R = T.result; if (!R) return;
+  const M = byId(), byCat = {};
+  for (const id of R.pack) { const it = M.get(id); if (!it) continue; (byCat[it.realCat || it.category] ||= []).push(it); }
+  const out = $('#tripOut');
+  out.innerHTML = `<h2>Pack ${R.pack.length} pieces for ${R.days.length} days</h2>
+    ${Object.entries(byCat).map(([k, l]) => `<h3>${esc(CATNAME[k] || k)}</h3>${l.map(it => `<label class="switch packrow"><span class="row" style="gap:8px"><img data-img="${esc(it.id)}_thumb" alt="" style="width:40px;height:50px;object-fit:contain">${esc(it.name || colourName(hexToLab(it.colours?.[0]?.hex || '#888888')) + ' ' + (CATNAME[k] || '').toLowerCase())}</span><input type="checkbox" data-pk="${esc(it.id)}" ${T.packed[it.id] ? 'checked' : ''}></label>`).join('')}`).join('')}
+    <h2>Day by day</h2><div id="tripDays"></div>`;
+  out.querySelectorAll('[data-pk]').forEach(b => b.onchange = async () => { T.packed[b.dataset.pk] = b.checked; await saveMeta('trip'); });
+  const td = $('#tripDays');
+  for (const [i, d] of R.days.entries()) { const el = document.createElement('div'); el.className = 'card'; el.innerHTML = `<b>Day ${i + 1} · ${esc(d.occ)} · ${OF.WEATHER[d.t][1]}</b>${d.ids ? await collage(d.ids) : '<p class="small">Nothing fits this day.</p>'}`; td.append(el); }
+  for (const im of out.querySelectorAll('img[data-img]')) im.src = await imgURL(im.dataset.img);
+}
+
+// Wear history calendar
+async function renderWorn(tabs) {
+  S.wmonth ||= todayStr().slice(0, 7);
+  const [Y, Mo] = S.wmonth.split('-').map(Number), first = new Date(Y, Mo - 1, 1), daysIn = new Date(Y, Mo, 0).getDate();
+  const byDay = {}; for (const w of S.wears) if (w.date.startsWith(S.wmonth)) (byDay[w.date] ||= []).push(w);
+  const M = byId();
+  const thumbFor = async w => { const o = S.outfits.find(x => x.id === w.outfitId); const k = coverOf(o) || (w.items.map(id => M.get(id)).find(p => p && ['top', 'sweater', 'dress'].includes(p.category))?.id + '_thumb'); return k ? await imgURL(k) : ''; };
+  const cells = [];
+  for (let i = 0; i < (first.getDay() + 6) % 7; i++) cells.push('<div></div>');
+  for (let d = 1; d <= daysIn; d++) { const ds = `${S.wmonth}-${String(d).padStart(2, '0')}`, w = byDay[ds]?.[0]; cells.push(`<button class="cal ${ds === todayStr() ? 'today' : ''}" data-day="${ds}">${w ? `<img src="${await thumbFor(w)}" alt="">` : ''}<span>${d}</span></button>`); }
+  view.innerHTML = `${tabs}<div class="row" style="margin:6px 0"><button class="btn sm" id="wmP">‹</button><b class="grow" style="text-align:center">${first.toLocaleDateString('en-CA', { month: 'long', year: 'numeric' })}</b><button class="btn sm" id="wmN">›</button></div>
+    <div class="calgrid">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(x => `<span class="small" style="text-align:center">${x}</span>`).join('')}${cells.join('')}</div>
+    <p class="small">Tap a day to see what you wore and add where you went or who with. Saved outfits show where they were last worn, so you can avoid repeats with the same people.</p>`;
+  bindOtabs();
+  const mv = n => { const d = new Date(Y, Mo - 1 + n, 1); S.wmonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; renderWorn(tabs); };
+  $('#wmP').onclick = () => mv(-1); $('#wmN').onclick = () => mv(1);
+  view.querySelectorAll('[data-day]').forEach(b => b.onclick = async () => {
+    const ds = b.dataset.day, ws = byDay[ds] || [];
+    sheet(`<h2>${esc(nice(ds))}</h2>${ws.length ? (await Promise.all(ws.map(async (w, i) => `<div class="card">${await collage(w.items, coverOf(S.outfits.find(x => x.id === w.outfitId)))}<input type="text" data-wn="${i}" value="${esc(w.note || '')}" placeholder="Where, or who with?" style="margin-top:8px"><button class="btn sm ghost danger" data-wd="${i}" style="margin-top:6px">Remove this entry</button></div>`))).join('') : '<p class="small">Nothing logged.</p>'}
+      <div class="row" style="margin-top:10px"><button class="btn" id="dayLog">Log an outfit for this day</button><span class="grow"></span><button class="btn pri" id="dayOk">Done</button></div>`, (el, close) => {
+      el.querySelectorAll('[data-wn]').forEach(inp => inp.onchange = async () => { const w = ws[+inp.dataset.wn]; w.note = inp.value.trim(); await db.put('wears', w); });
+      el.querySelectorAll('[data-wd]').forEach(x => x.onclick = async () => { const w = ws[+x.dataset.wd]; await db.del('wears', w.id); S.wears = S.wears.filter(z => z.id !== w.id); close(); renderWorn(tabs); });
+      el.querySelector('#dayOk').onclick = () => { close(); renderWorn(tabs); };
+      el.querySelector('#dayLog').onclick = () => { close(); sheet(`<h2>Which outfit?</h2><div class="grid2">${S.outfits.map(o => `<button class="ocard" data-lo="${o.id}">${esc(o.name || (o.occasions || []).join(', ') || 'Outfit')}</button>`).join('') || '<p class="small">No saved outfits yet.</p>'}</div>`, (el2, close2) => {
+        el2.querySelectorAll('[data-lo]').forEach(x => x.onclick = () => { const o = S.outfits.find(z => z.id === x.dataset.lo); close2(); logWear(o, outfitPieces(o).map(p => p.id), ds).then(() => renderWorn(tabs)); });
+      }); };
+    });
+  });
+}
+
+// Share an outfit as a picture
+async function shareOutfit(o) {
+  const W = 1080, H = 1350, c = ML.canvas(W, H), x = c.getContext('2d');
+  x.fillStyle = '#f6f5f2'; x.fillRect(0, 0, W, H);
+  const load = async key => { const u = await imgURL(key); if (!u) return null; const im = new Image(); im.src = u; await im.decode().catch(() => {}); return im.width ? im : null; };
+  const cov = coverOf(o);
+  if (cov) { const im = await load(cov); if (im) { const s = Math.max(W / im.width, (H - 120) / im.height), w = im.width * s, h = im.height * s; x.drawImage(im, (W - w) / 2, (H - 120 - h) / 2, w, h); } }
+  else {
+    const ps = outfitPieces(o).filter(p => p.category !== 'hair'), n = ps.length, cols = n <= 4 ? 2 : 3, rows = Math.ceil(n / cols), cw = W / cols, ch = (H - 120) / rows;
+    for (const [i, p] of ps.entries()) { const im = await load(p.id + '_cut'); if (!im) continue; const s = Math.min((cw - 40) / im.width, (ch - 40) / im.height); x.drawImage(im, (i % cols) * cw + (cw - im.width * s) / 2, Math.floor(i / cols) * ch + (ch - im.height * s) / 2, im.width * s, im.height * s); }
+  }
+  x.fillStyle = '#1e2220'; x.font = '600 44px system-ui, sans-serif'; x.fillText(o.name || (o.occasions || []).join(' · ') || 'Outfit', 48, H - 50);
+  const blob = await ML.toBlob(c, 'image/jpeg', 0.9), file = new File([blob], 'outfit.jpg', { type: 'image/jpeg' });
+  try { if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file] }); return; } } catch (e) { if (e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'outfit.jpg'; document.body.append(a); a.click(); a.remove(); toast('Picture saved');
+}
+
+// Let-go list (shown on What's missing)
+function letGoList() {
+  const now = Date.now(), prof = profile(), con = contrast(), M = byId();
+  const R = GP.analyseCloset(Litems(), { prof, contrast: con, occasions: S.meta.occasions });
+  const orph = new Set(R.orphans.filter(x => x.n === 0).map(x => x.it.id));
+  return S.items.filter(it => !it.keep && roleOf(it.category) !== 'hair').map(it => {
+    const why = [];
+    const last = it.lastWorn ? new Date(it.lastWorn).getTime() : null;
+    if (last ? now - last > 180 * 864e5 : now - it.created > 90 * 864e5) why.push(last ? 'not worn in 6+ months' : 'never worn in 3+ months');
+    if (it.rating && it.rating <= 2) why.push(`you rated it ${'★'.repeat(it.rating)}`);
+    const s = scoreItem(M.get(it.id), prof, con); if (s && s.score < 45) why.push(`off your palette (${s.score})`);
+    if (orph.has(it.id)) why.push('goes with nothing you own');
+    if (it.price && it.wornCount && it.price / it.wornCount > 50) why.push(`$${Math.round(it.price / it.wornCount)} per wear`);
+    return { it, why };
+  }).filter(x => x.why.length >= 1 && (x.why.length >= 2 || x.why[0].startsWith('not worn') || x.why[0].startsWith('you rated')));
+}
+
+// Backup reminder (top of the Closet)
+function backupNudge() {
+  if (!S.items.length || inFrame) return '';
+  const last = S.meta.lastBackup, days = last ? Math.floor((Date.now() - last) / 864e5) : null;
+  if (days != null && days < 14) return '';
+  return `<div class="card nudge"><div class="grow"><b>${days == null ? 'No backup yet' : `Last backup ${days} days ago`}</b><p class="small">Everything lives only on this phone.</p></div><button class="btn sm pri" id="nudgeBk">Save backup</button></div>`;
 }
 
 // ---------- Add / edit item ----------
@@ -806,8 +1090,10 @@ function renderEdit(keepStage) {
     ${chipRow('Also', 'extras', EXTRAS, { multi: true })}`}
     <div class="tagrow"><label for="notes">Notes</label><textarea id="notes" placeholder="Fit notes, where it's from, needs tailoring…">${esc(it.notes)}</textarea></div>
     ${!ed.isNew ? `<p class="small">${it.wornCount ? `Worn ${it.wornCount} time${it.wornCount > 1 ? 's' : ''}, last on ${esc(it.lastWorn)}` : 'Not logged as worn yet'} · in ${S.outfits.filter(o => o.base.includes(it.id) || Object.values(o.slots || {}).flat().includes(it.id)).length} saved outfits</p>` : ''}
+    <div class="tagrow"><label>Status</label><div class="chips">${STATUS.map(([k, n]) => `<button class="chip ${(it.status || '') === k ? 'on' : ''}" data-st="${k}">${n}</button>`).join('')}</div></div>
+    ${!ed.isNew ? `<div class="tagrow"><label for="iprice">What it cost (optional)</label><input type="text" inputmode="decimal" id="iprice" value="${it.price ?? ''}" placeholder="e.g. 80">${it.price ? `<p class="small" style="margin-top:4px">$${(it.price / Math.max(1, it.wornCount || 0)).toFixed(2)} per wear so far (${it.wornCount || 0} wear${it.wornCount === 1 ? '' : 's'})</p>` : ''}</div>` : ''}
     <label class="switch"><span>Don't suggest in outfits<br><span class="small">Keeps it in your closet but out of combinations.</span></span><input type="checkbox" id="hiddenT" ${it.hidden ? 'checked' : ''}></label>
-    ${!ed.isNew ? `<button class="btn danger" id="delItem" style="margin-top:14px">Delete item</button>` : ''}
+    ${!ed.isNew ? `<button class="btn pri" id="buildAround" style="margin-top:14px;width:100%">Build outfits around this</button><button class="btn danger" id="delItem" style="margin-top:14px">Delete item</button>` : ''}
     <div class="foot"><button class="btn" id="cancelEd">${ed.isNew ? 'Skip' : 'Back'}</button>${ed.isNew && !ed.onSaved ? `<button class="btn" id="saveEd">Save</button><button class="btn pri" id="saveNext">Save &amp; add next</button>` : `<button class="btn pri" id="saveEd">Save</button>`}</div>`;
   view.innerHTML = html;
   const wrap = $('#stageWrap');
@@ -835,6 +1121,8 @@ function renderEdit(keepStage) {
   $('#copyLast') && ($('#copyLast').onclick = () => { const lt = ed.lastTags; for (const k of ['warmth', 'dress', 'seasons', 'occasions', 'fabric', 'pattern', 'fit', 'extras']) if (lt[k] != null) it[k] = structuredClone(lt[k]); upgrade(it); renderEdit(true); toast('Copied tags from the last item'); });
   $('#notes').oninput = e => it.notes = e.target.value;
   $('#iname').oninput = e => it.name = e.target.value;
+  view.querySelectorAll('[data-st]').forEach(b => b.onclick = () => { it.status = b.dataset.st || null; view.querySelectorAll('[data-st]').forEach(x => x.classList.toggle('on', x === b)); });
+  $('#iprice') && ($('#iprice').oninput = e => { const v = parseFloat(e.target.value.replace(/[^0-9.]/g, '')); it.price = isNaN(v) ? null : v; });
   view.querySelectorAll('[data-ir]').forEach(b => b.onclick = () => { const n = +b.dataset.ir; it.rating = it.rating === n ? null : n; const y = scrollY; renderEdit(true); scrollTo(0, y); });
   $('#favT').onclick = () => { it.fav = !it.fav; const y = scrollY; renderEdit(true); scrollTo(0, y); };
   $('#hiddenT').onchange = e => it.hidden = e.target.checked;
@@ -842,6 +1130,7 @@ function renderEdit(keepStage) {
   if (ed.fromPhoto) $('#cancelEd').textContent = 'Cancel';
   $('#saveEd').onclick = () => saveItem(false);
   $('#saveNext') && ($('#saveNext').onclick = () => saveItem(true));
+  $('#buildAround') && ($('#buildAround').onclick = () => { S.around = it.id; S.ed = null; S.tab = 'outfits'; S.otab = 'today'; S.stack = []; history.back(); setTimeout(render, 50); });
   $('#delItem') && ($('#delItem').onclick = async () => { if (await ask('Delete this item?', 'It will be removed from this phone. This cannot be undone unless you have a backup.', 'Delete', 'Keep', true)) { for (const s of ['thumb', 'cut', 'orig', 'mask']) { await db.del('images', it.id + '_' + s); dropURL(it.id + '_' + s); } await db.del('items', it.id); S.items = S.items.filter(i => i.id !== it.id); history.back(); } });
 }
 function upgrade(it) {
@@ -964,6 +1253,10 @@ async function renderMe() {
     <div class="row"><button class="btn sm" id="newGroup">New empty group</button></div>
     ${P.cards.length ? `<label class="switch"><span>Score main palette and neutrals together<br><span class="small">Off: neutral-coloured items are compared only with your neutrals.</span></span><input type="checkbox" id="combine" ${P.combine !== false ? 'checked' : ''}></label>` : ''}
 
+    <div class="secthead"><h2>Colour pairings</h2><button class="btn sm" id="addPair">Add</button></div>
+    <div class="card">${(S.meta.pairs || []).length ? `<div class="row">${S.meta.pairs.map(([a, b], i) => `<button class="chip" data-rmpair="${i}"><i class="dot" style="background:${esc(a)}"></i><i class="dot" style="background:${esc(b)};margin-left:-4px"></i> ×</button>`).join('')}</div>` : '<p class="small">Add pairs from your palette that you know look good together (like the pairing ideas on your palette card). Outfits with them score higher.</p>'}
+      <p class="small">Also built in: well-known pairs (navy + camel, rust + teal, olive + burgundy, plum + forest green…) and common clashes (two brights like red + pink, muddy brown + grey, navy + black). Denim counts as a neutral.</p></div>
+
     <div class="secthead"><h2>Contrast</h2><button class="btn sm" id="goCon">${C.skin ? 'Resample' : 'Sample from a photo'}</button></div>
     <div class="card">${C.skin ? `<div class="row">${[['skin', 'Skin'], ['hair', 'Hair'], ['eyes', 'Eyes']].map(([k, n]) => C[k] ? `<span class="row" style="gap:6px"><span class="sq sm" style="background:${esc(C[k])}"></span>${n}</span>` : '').join('')}</div>
       <p>Read from photo: <b>${con ? con.level : '–'}</b> <span class="small">(lightness gap ${con?.value ?? '–'})</span></p>` : '<p class="small">Tap your skin, hair and eyes on a photo of you to work out your contrast level.</p>'}
@@ -985,7 +1278,7 @@ async function renderMe() {
     <div class="card"><p class="small">Everything lives only on this phone. Save a backup file now and then (photos included), and keep it somewhere safe. Restoring replaces what's here.</p>
       ${inFrame ? `<p class="small" style="color:var(--mixed)">This test preview can't save files. Backup and restore work in the installed version.</p>` : ''}
       <div class="row"><button class="btn" id="bkSave">Save backup file</button><button class="btn" id="bkLoad">Restore from file</button></div>
-      <p class="small" id="storeInfo"></p><p class="small">App version 13</p></div>
+      <p class="small" id="storeInfo"></p><p class="small">App version 19</p></div>
 
     <details class="card"><summary>What the on-device models can and can't do</summary>
       <p><b>Background removal</b> (U²-Net-p, 4.6 MB). Finds the main object in the photo. Works best on a hanger against a plain wall or door in even light. It can miss with white-on-white, sheer or lacy fabric, and it often keeps the hanger. Use Erase and Restore to fix it.</p>
@@ -1005,6 +1298,18 @@ async function renderMe() {
   view.querySelectorAll('[data-ren]').forEach(b => b.onclick = () => renameSheet('Rename group', P.cards.find(c => c.id === b.dataset.ren).name, v => { P.cards.find(c => c.id === b.dataset.ren).name = v; saveMeta('palette'); render(); }));
   view.querySelectorAll('[data-delc]').forEach(b => b.onclick = async () => { if (await ask('Remove this group?', 'Its swatches will be removed from your palette.', 'Remove', 'Keep', true)) { P.cards = P.cards.filter(c => c.id !== b.dataset.delc); saveMeta('palette'); render(); } });
   $('#goCon').onclick = () => go('contrast');
+  view.querySelectorAll('[data-rmpair]').forEach(b => b.onclick = async () => { S.meta.pairs.splice(+b.dataset.rmpair, 1); await saveMeta('pairs'); render(); });
+  $('#addPair').onclick = () => {
+    const all = [...new Set(S.meta.palette.cards.filter(c => c.role === 'main' || c.role === 'neutral').flatMap(c => c.swatches))];
+    if (!all.length) { toast('Set up your palette first'); return; }
+    const pickd = [];
+    sheet(`<h2>Add a pairing</h2><p class="small">Tap two colours that go together.</p><div class="swgrid" style="margin-top:10px">${all.map(h => `<button style="background:${h}" data-ph="${h}" aria-label="${esc(colourName(hexToLab(h)))}"></button>`).join('')}</div>
+      <div class="row" style="margin-top:14px"><span class="small grow" id="pairSel">0 of 2 picked</span><button class="btn" id="pairC">Cancel</button><button class="btn pri" id="pairS" disabled>Save</button></div>`, (el, close) => {
+      el.querySelectorAll('[data-ph]').forEach(b => b.onclick = () => { const h = b.dataset.ph; const i = pickd.indexOf(h); if (i >= 0) pickd.splice(i, 1); else if (pickd.length < 2) pickd.push(h); el.querySelectorAll('[data-ph]').forEach(x => x.style.outline = pickd.includes(x.dataset.ph) ? '3px solid var(--acc)' : ''); el.querySelector('#pairSel').textContent = pickd.length ? pickd.map(h => colourName(hexToLab(h))).join(' + ') : '0 of 2 picked'; el.querySelector('#pairS').disabled = pickd.length !== 2; });
+      el.querySelector('#pairC').onclick = close;
+      el.querySelector('#pairS').onclick = async () => { S.meta.pairs = [...(S.meta.pairs || []), [...pickd]]; await saveMeta('pairs'); close(); render(); };
+    });
+  };
   view.querySelectorAll('[data-ov]').forEach(b => b.onclick = () => { S.meta.contrast.override = b.dataset.ov || null; saveMeta('contrast'); render(); });
   $('#addType').onclick = () => newTypeSheet(() => render());
   view.querySelectorAll('[data-ty]').forEach(b => b.onclick = () => { const k = b.dataset.ty; if (!k.startsWith('c_')) { toast('Built-in types can\'t be changed'); return; } const c = S.meta.cats.find(x => x.key === k);
@@ -1155,7 +1460,9 @@ async function saveBackup() {
   const blob = await exportAll(), d = new Date();
   const name = `wardrobe-backup-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.json`;
   const file = new File([blob], name, { type: 'application/json' });
-  try { if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: name }); return; } } catch (e) { if (e.name === 'AbortError') return; }
+  const stamp = () => { S.meta.lastBackup = Date.now(); saveMeta('lastBackup'); };
+  try { if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: name }); stamp(); if (S.tab === 'closet') render(); return; } } catch (e) { if (e.name === 'AbortError') return; }
+  stamp();
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 20000);
   toast(`Saved ${name} (${Math.round(blob.size / 1e5) / 10} MB)`, 4000);
