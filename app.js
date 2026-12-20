@@ -276,7 +276,7 @@ async function renderOutfits() {
     ${S.meta.plan?.[todayStr()]?.ids ? `<h2>Planned for today</h2><div class="card" id="plannedToday"></div>` : ''}
     ${saved.length ? `<h2>Your outfits</h2><div id="savedList"></div>` : ''}
     ${enough ? `<h2>New combinations</h2>${fresh.length ? '<div id="freshList"></div>' : `<p class="small">Nothing new fits this occasion and weather yet. Try another weather setting, or tag more items for ${esc(c.occ)}.</p>`}` : ''}
-    <p class="small" style="margin-top:14px">The big number is the fixed logic: colour harmony, palette, dressiness, contrast and styling rules. "From your ratings" is learned only from your own star ratings and is shown separately; it nudges the order once there are ${LR.MIN_EXAMPLES}+ ratings.</p>`;
+    <details class="tip"><summary>ⓘ How this works</summary><p class="small">The big number is the fixed logic: colour harmony, palette, dressiness, contrast and styling rules. "From your ratings" is learned only from your own star ratings and is shown separately; it nudges the order once there are ${LR.MIN_EXAMPLES}+ ratings.</p></details>`;
   const setC = patch => { const keepOcc = patch.occ ?? (c.guessed ? null : c.occ); S.meta.today = { t: c.t, rain: c.rain, season: c.season, ...patch, occ: keepOcc, date: todayStr() }; saveMeta('today'); const y = scrollY; renderOutfits().then(() => scrollTo(0, y)); };
   view.querySelectorAll('[data-ot]').forEach(b => b.onclick = () => { S.otab = b.dataset.ot; render(); });
   view.querySelectorAll('[data-occx]').forEach(b => b.onclick = () => setC({ occ: b.dataset.occx }));
@@ -357,7 +357,7 @@ async function renderSaved(tabs) {
 
 function newOutfitSheet() {
   sheet(`<h2>New outfit</h2><div style="display:grid;gap:10px"><button class="btn pri" id="noPick">Choose pieces from my closet</button><button class="btn" id="noPhoto">Start from a photo of me</button></div>
-    <p class="small" style="margin-top:12px">With a photo, the app finds the pieces you're wearing and matches them to your closet. Anything new can be added straight from the photo.</p>`, (el, close) => {
+    <details class="tip"><summary>ⓘ How this works</summary><p class="small">With a photo, the app finds the pieces you're wearing and matches them to your closet. Anything new can be added straight from the photo.</p></details>`, (el, close) => {
     const blank = () => ({ id: uid(), created: Date.now(), base: [], chosen: { layer: null, shoes: null, bag: null, acc: [], hair: null }, slots: { layer: [], shoes: [], bag: [], acc: [], hair: [] }, occasions: [], photos: [], rating: null, name: '', notes: '' });
     el.querySelector('#noPick').onclick = () => { close(); openOutfit(blank(), true); pickPieces(S.od.o, 'base'); };
     el.querySelector('#noPhoto').onclick = async () => { close(); const [f] = await pick('#photoIn'); if (!f) return; startFromPhoto(f); };
@@ -390,7 +390,7 @@ async function renderOutfit() {
     ${coverOf(o) ? `<div class="coverbig"><img src="${await imgURL(coverOf(o))}" alt="Outfit picture"></div>` : ''}
     <div class="row" style="margin:4px 0 8px"><button class="btn pri grow" id="tryOn">Try on and swap</button><button class="btn" id="shareO">Share picture</button></div>
     <div class="tagrow"><label>Photos of you in it</label><div class="slot">${(await Promise.all(o.photos.map(async (p, i) => `<div class="mephoto"><button class="phbtn" data-pv="${i}"><img src="${await imgURL(p.key)}" alt="Photo ${i + 1}">${p.analysis ? (p.analysis.error ? '<span class="phtag">No body found</span>' : p.analysis.face?.score != null ? `<span class="phtag"><i class="dot" style="background:${esc(p.analysis.face.hex)}"></i> face ${p.analysis.face.score}</span>` : '<span class="phtag">Analysed</span>') : '<span class="phtag">Analysing…</span>'}</button><div class="stars" data-pi="${i}">${[1, 2, 3, 4, 5].map(n => `<button data-pr="${n}" class="${p.rating >= n ? 'on' : ''}" aria-label="${n} stars">★</button>`).join('')}</div><button class="btn sm" data-pcrop="${i}">${(o.cover || 0) === i && o.coverKey ? 'Re-crop picture' : o.photos.length > 1 && (o.cover || 0) !== i ? 'Use as picture' : 'Crop picture'}</button><button class="btn sm" data-pfind="${i}">Find pieces</button><button class="btn sm ghost danger" data-pdel="${i}">Remove</button></div>`))).join('')}<button class="sthumb add tall" id="addPh">+ Photo of me</button></div>
-      <p class="small">Rate how the outfit looks on you in each photo. Tap a photo to see the colour under your face and where hems and waistlines fall.</p></div>
+      <details class="tip"><summary>ⓘ How this works</summary><p class="small">Rate how the outfit looks on you in each photo. Tap a photo to see the colour under your face and where hems and waistlines fall.</p></details></div>
     <div class="tagrow"><label>Main pieces <span class="small">· a top and a bottom, or a dress</span></label><div class="slot">${(await Promise.all(o.base.map(async id => M.get(id) ? `<div class="sthumb on">${await th(id)}</div>` : ''))).join('')}<button class="sthumb add" data-manage="base">${o.base.length ? 'Edit' : '+ From my closet'}</button>${o.photos.length ? `<button class="sthumb add" data-pfind="0">Find in my photo</button>` : ''}</div>
       ${!o.base.length ? `<p class="small">${o.photos.length ? '"Find in my photo" outlines what you\'re wearing in your photo, matches it to your closet, and lets you add anything new straight from the photo.' : 'Pieces come from your closet. If they\'re not in it yet, add a photo of you in the outfit and use "Find in my photo", or add them from the picker.'}</p>` : ''}</div>
     ${(await Promise.all(SLOTS.map(slotRow))).join('')}
@@ -488,7 +488,7 @@ async function renderPhoto() {
     <div class="card"><b>Lines on your body</b>${a.lines.length ? a.lines.map(l => `<p>${esc(l.label)}</p>`).join('') : '<p class="small">No clear hem or waistline found. Plain backgrounds and pieces in different colours make these easier to see.</p>'}
       ${a.neckline && !a.lines.some(l => l.kind === 'neck') ? `<p>Neckline: ${esc(a.neckline)}</p>` : ''}
       ${a.notes.map(n => `<p class="small">${esc(n)}</p>`).join('')}</div>`}
-    <p class="small">The box shows the area checked for the colour under your face. Lines are where colours change down the middle of your body, named against your shoulders, hips, knees and ankles found in the photo. Positions are estimates; a loose or same-colour outfit can hide a line.</p>
+    <details class="tip"><summary>ⓘ How this works</summary><p class="small">The box shows the area checked for the colour under your face. Lines are where colours change down the middle of your body, named against your shoulders, hips, knees and ankles found in the photo. Positions are estimates; a loose or same-colour outfit can hide a line.</p></details>
     <div class="row"><button class="btn" id="rerun">Run again</button></div>`;
   view.querySelectorAll('[data-r]').forEach(b => b.onclick = async () => { p.rating = +b.dataset.r; S.model = null; await db.put('outfits', pv.o); const i = S.outfits.findIndex(x => x.id === pv.o.id); if (i >= 0) S.outfits[i] = pv.o; renderPhoto(); });
   view.querySelectorAll('[data-ph]').forEach(b => b.onclick = async () => { p.hair = (p.hair || pv.o.hair) === b.dataset.ph ? null : b.dataset.ph; S.model = null; await db.put('outfits', pv.o); renderPhoto(); });
@@ -573,7 +573,7 @@ async function renderGaps(head) {
     <h2>Gaps</h2>${R.gaps.length ? R.gaps.map(g => `<p>• ${esc(g.text)}</p>`).join('') : '<p class="small">No obvious gaps.</p>'}
     <h2>One piece that would unlock the most</h2>
     ${R.ideas.length ? R.ideas.map(i => `<div class="sw"><span class="sq" style="background:${esc(i.hex)}"></span><div class="grow">${esc(i.text)}</div></div>`).join('') : `<p class="small">${profile() ? 'Needs a few tops and bottoms first.' : 'Set up your palette first: ideas are built from your swatches.'}</p>`}
-    <p class="small">Each idea tries a swatch from your palette as a new top, bottom, jacket or shoes, and counts the pieces you own it would pair with (shared dressiness and a harmony score of 72+).</p>
+    <details class="tip"><summary>ⓘ How this works</summary><p class="small">Each idea tries a swatch from your palette as a new top, bottom, jacket or shoes, and counts the pieces you own it would pair with (shared dressiness and a harmony score of 72+).</p></details>
     <h2>Pieces that go with little</h2>
     ${R.orphans.length ? thumbs(R.orphans.map(o => ({ it: o.it, note: o.n ? 'pairs with 1' : 'pairs with none' }))) : '<p class="small">Every piece pairs with at least two others.</p>'}
     <h2>Low on your palette</h2>
@@ -584,7 +584,7 @@ async function renderGaps(head) {
     ${unworn.length ? thumbs(unworn.slice(0, 30).map(it => ({ it, note: CATNAME[it.category] || '' }))) : '<p class="small">Everything has been logged as worn at least once.</p>'}
     <h2>Base outfits by weather</h2>${bars(OF.WEATHER.map(([, n], t) => [n, R.warmth[t]]), maxW)}
     <h2>Base outfits by occasion</h2>${bars(R.occ.map(o => [o.o, o.n]), maxO)}
-    <p class="small">"Base outfits" counts dresses plus every top and bottom pair that fits, before layers and shoes.</p>`}`;
+    <details class="tip"><summary>ⓘ How this works</summary><p class="small">"Base outfits" counts dresses plus every top and bottom pair that fits, before layers and shoes.</p></details>`}`;
   view.querySelectorAll('[data-ct]').forEach(b => b.onclick = () => { S.ctab = b.dataset.ct; render(); });
   {
     const n = S.capN || 12, sea = todayCtx().seasonNow, prof = profile(), con = contrast();
@@ -616,7 +616,7 @@ async function renderTryon() {
     ${!photo ? '<p class="small">Add a photo of you to this outfit to try pieces on it.</p>' : ''}
     <div class="board"><canvas id="tcv"></canvas></div><p class="small" id="tnote"></p>
     ${(await Promise.all(SLOTS.map(slotRow))).join('') || '<p class="small">No swap options yet. Add some on the outfit with Edit on each row.</p>'}
-    <p class="small">A flat preview built from your hanger cutouts, so drape and angles won't match a mirror. ${tb.mode === 'photo' ? 'On your photo, only the swap pieces are added; the main pieces are already on you.' : ''} Set the kind of each accessory (earrings, necklace…) on the item so it lands in the right spot.</p>
+    <details class="tip"><summary>ⓘ How this works</summary><p class="small">A flat preview built from your hanger cutouts, so drape and angles won't match a mirror. ${tb.mode === 'photo' ? 'On your photo, only the swap pieces are added; the main pieces are already on you.' : ''} Set the kind of each accessory (earrings, necklace…) on the item so it lands in the right spot.</p></details>
     <div class="foot"><button class="btn pri" id="tdone">Done</button></div>`;
   view.querySelectorAll('[data-tm]').forEach(b => b.onclick = () => { tb.mode = b.dataset.tm; renderTryon(); });
   view.querySelectorAll('[data-ts]').forEach(b => b.onclick = () => {
@@ -677,7 +677,7 @@ async function renderFromPhoto() {
     ${c.matches.length ? `<p class="small">Closest in your closet${c.matches[0].d < 10 ? '' : ' (no close match; colours in photos shift with light)'}. Tap to choose:</p>
       <div class="slot">${(await Promise.all(c.matches.map(async m => `<button class="sthumb ${c.sel.has(m.it.id) ? 'on' : ''}" data-fsel="${c.id}" data-id="${m.it.id}">${await th(m.it.id)}</button>`))).join('')}<button class="sthumb add" data-fmore="${c.id}">More…</button></div>` : '<p class="small">Nothing like this in your closet yet.</p>'}
     <button class="btn sm" data-fnew="${c.id}" style="margin-top:8px">Add as new item from this photo</button></div>`;
-  view.innerHTML = `<p class="small">Pieces found on you are outlined. Tap anything it missed (jacket, bag, scarf, necklace) to add it.</p>
+  view.innerHTML = `<details class="tip"><summary>ⓘ How this works</summary><p class="small">Pieces found on you are outlined. Tap anything it missed (jacket, bag, scarf, necklace) to add it.</p></details>
     <div class="imgwrap"><canvas id="fpc"></canvas></div>
     ${fp.status ? `<p class="status">${esc(fp.status)}</p>` : ''}
     ${(await Promise.all(fp.cards.map(cardHTML))).join('')}
@@ -785,7 +785,7 @@ async function renderPlan(tabs) {
   for (const d of Object.keys(plan)) if (d < todayStr()) delete plan[d];
   const days = [...Array(7)].map((_, i) => dayStr(addDays(i)));
   view.innerHTML = `${tabs}<div class="row" style="margin:6px 0"><button class="btn pri" id="planAll">Fill the empty days</button><button class="btn" id="planClear">Clear the week</button></div>
-    <p class="small">Each day uses its occasion and weather. Tops and dresses aren't repeated within the week, and bottoms aren't worn two days running.</p><div id="planDays"></div>`;
+    <details class="tip"><summary>ⓘ How this works</summary><p class="small">Each day uses its occasion and weather. Tops and dresses aren't repeated within the week, and bottoms aren't worn two days running.</p></details><div id="planDays"></div>`;
   bindOtabs();
   const box = $('#planDays');
   for (const ds of days) {
@@ -871,7 +871,7 @@ async function renderWorn(tabs) {
   for (let d = 1; d <= daysIn; d++) { const ds = `${S.wmonth}-${String(d).padStart(2, '0')}`, w = byDay[ds]?.[0]; cells.push(`<button class="cal ${ds === todayStr() ? 'today' : ''}" data-day="${ds}">${w ? `<img src="${await thumbFor(w)}" alt="">` : ''}<span>${d}</span></button>`); }
   view.innerHTML = `${tabs}<div class="row" style="margin:6px 0"><button class="btn sm" id="wmP">‹</button><b class="grow" style="text-align:center">${first.toLocaleDateString('en-CA', { month: 'long', year: 'numeric' })}</b><button class="btn sm" id="wmN">›</button></div>
     <div class="calgrid">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(x => `<span class="small" style="text-align:center">${x}</span>`).join('')}${cells.join('')}</div>
-    <p class="small">Tap a day to see what you wore and add where you went or who with. Saved outfits show where they were last worn, so you can avoid repeats with the same people.</p>`;
+    <details class="tip"><summary>ⓘ How this works</summary><p class="small">Tap a day to see what you wore and add where you went or who with. Saved outfits show where they were last worn, so you can avoid repeats with the same people.</p></details>`;
   bindOtabs();
   const mv = n => { const d = new Date(Y, Mo - 1 + n, 1); S.wmonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; renderWorn(tabs); };
   $('#wmP').onclick = () => mv(-1); $('#wmN').onclick = () => mv(1);
@@ -1044,7 +1044,7 @@ function scoreBlock(item) {
     <div><div class="small">From your ratings</div><div class="score"><b style="color:var(--mute)">–</b></div><p class="small">${item.rating ? `You rated this ${'★'.repeat(item.rating)}.` : 'Rate the item below; outfit ratings add to it.'}</p></div></div>
     ${s.colours.map(c => `<div class="sw"><span class="sq" style="background:${esc(c.hex)}"></span>${c.nearest ? `<span class="sq sm" title="nearest swatch" style="background:${esc(c.nearest)}"></span>` : ''}<div class="grow"><div>${esc(c.reason)}</div><div class="small">${Math.round(c.share * 100)}% of item · match ${c.dist} · character ${c.charScore} · ΔE ${c.dmin}</div></div><b class="${klass(c.score)}">${c.score}</b></div>`).join('')}
     ${s.faceNotes.map(n => `<p class="small" style="color:var(--mixed)">Near your face: ${esc(n)}</p>`).join('')}
-    <p class="small">The small square is the closest swatch in your palette. "Match" is distance to that swatch; "character" compares lightness, brightness and warmth with your palette as a whole.</p></div>`;
+    <details class="tip"><summary>ⓘ How this works</summary><p class="small">The small square is the closest swatch in your palette. "Match" is distance to that swatch; "character" compares lightness, brightness and warmth with your palette as a whole.</p></details></div>`;
 }
 
 function renderEditStatus() { const el = $('#edStatus'); if (el) el.textContent = S.ed?.status || ''; }
@@ -1066,7 +1066,7 @@ function renderEdit(keepStage) {
       ${ed.oldColours ? `<button class="chip" id="keepCols">Keep my old colours</button>` : ''}
     </div>
     <div class="status" id="edStatus">${esc(ed.status)}</div>
-    ${ed.mode === 'erase' || ed.mode === 'restore' ? `<p class="small">Drag on the photo to ${ed.mode} areas (hangers, hands, background). Colours update when you lift your finger.</p>` : ed.mode === 'pick' ? `<p class="small">Hold and drag on the photo. A magnifier shows the exact spot, and the colour is taken when you lift your finger. To fix a colour that read wrong, tap it below first so the pick replaces it.</p>` : ''}
+    ${ed.mode === 'erase' || ed.mode === 'restore' ? `<details class="tip"><summary>ⓘ How this works</summary><p class="small">Drag on the photo to ${ed.mode} areas (hangers, hands, background). Colours update when you lift your finger.</p></details>` : ed.mode === 'pick' ? `<p class="small">Hold and drag on the photo. A magnifier shows the exact spot, and the colour is taken when you lift your finger. To fix a colour that read wrong, tap it below first so the pick replaces it.</p>` : ''}
     ${c === 'hair' ? '' : `<div class="tagrow"><label>${ed.mode === 'pick' ? 'Colours (tap one to replace it with your pick)' : 'Colours (tap to remove)'}</label><div class="row">${it.colours.map((col, i) => `<button class="chip ${ed.mode === 'pick' && ed.pickTarget === i ? 'on' : ''}" data-rmc="${i}"><i class="dot" style="background:${esc(col.hex)}"></i> ${esc(colourName(hexToLab(col.hex)))} ${Math.round(col.share * 100)}%</button>`).join('') || '<span class="small">Reading…</span>'}${it.colours.length ? '<button class="chip" id="reread">Re-read</button>' : ''}</div></div>`}
     ${c === 'hair' ? '' : scoreBlock(it)}
     <div class="tagrow"><label for="iname">${c === 'hair' ? 'Style name' : 'Name (optional)'}</label><input type="text" id="iname" value="${esc(it.name || '')}" placeholder="${c === 'hair' ? 'e.g. Big curls down, Claw clip twist' : 'e.g. Rust silk blouse'}"></div>
@@ -1075,7 +1075,7 @@ function renderEdit(keepStage) {
     <div class="tagrow"><label>Type ${guessTxt ? `<span class="pill">${esc(guessTxt)}</span>` : ''}</label><div class="chips">${CATS.map(([k, n], i) => `<button class="chip ${it.category === k ? 'on' : ''}" data-k="category" data-i="${i}" data-m="0">${esc(n)}</button>`).join('')}<button class="chip" id="newType">+ New type</button></div></div>
     ${c === 'accessory' ? chipRow('Kind (places it on the try-on view)', 'kind', KINDS) : ''}
     ${c === 'hair' ? '' : chipRow('Warmth: tap both ends of the range it works for', 'warmth', WARMTH, { range: true })}
-    ${c === 'hair' ? '' : `<p class="small" style="margin-top:-8px">A tee you wear alone in summer and under sweaters in winter: tap Hot days, then Cold weather. Mark it "Base layer" below too.</p>`}
+    ${c === 'hair' ? '' : `<details class="tip"><summary>ⓘ How this works</summary><p class="small">A tee you wear alone in summer and under sweaters in winter: tap Hot days, then Cold weather. Mark it "Base layer" below too.</p></details>`}
     ${chipRow('Dressiness: tap both ends of the range', 'dress', DRESS, { range: true })}
     <p class="small" style="margin-top:-8px">A knit that goes casual or dressy depending on what it's with: tap Casual, then Dressy.</p>
     ${chipRow('Season', 'seasons', SEASONS, { multi: true })}
@@ -1248,20 +1248,20 @@ async function renderMe() {
   view.innerHTML = `
     <div class="secthead"><h2>Your palette</h2><button class="btn sm" id="impPal">Read a palette file</button></div>
     <div class="tagrow"><label for="season">Season</label><input type="text" id="season" list="seasons12" value="${esc(S.meta.season || '')}" placeholder="e.g. Deep Autumn"><datalist id="seasons12">${SEASON12.map(s => `<option value="${s}">`).join('')}</datalist></div>
-    ${P.cards.length ? '' : `<p class="small">Upload your palette image or PDF. The app finds each group of swatches and you tell it which is your main palette, neutrals, colours to use with caution and colours to avoid. You can add, fix or remove any swatch later.</p>`}
+    ${P.cards.length ? '' : `<details class="tip"><summary>ⓘ How this works</summary><p class="small">Upload your palette image or PDF. The app finds each group of swatches and you tell it which is your main palette, neutrals, colours to use with caution and colours to avoid. You can add, fix or remove any swatch later.</p></details>`}
     ${['main', 'neutral', 'caution', 'avoid', 'skip'].flatMap(byRole).map(cardHTML).join('')}
     <div class="row"><button class="btn sm" id="newGroup">New empty group</button></div>
     ${P.cards.length ? `<label class="switch"><span>Score main palette and neutrals together<br><span class="small">Off: neutral-coloured items are compared only with your neutrals.</span></span><input type="checkbox" id="combine" ${P.combine !== false ? 'checked' : ''}></label>` : ''}
 
     <div class="secthead"><h2>Colour pairings</h2><button class="btn sm" id="addPair">Add</button></div>
-    <div class="card">${(S.meta.pairs || []).length ? `<div class="row">${S.meta.pairs.map(([a, b], i) => `<button class="chip" data-rmpair="${i}"><i class="dot" style="background:${esc(a)}"></i><i class="dot" style="background:${esc(b)};margin-left:-4px"></i> ×</button>`).join('')}</div>` : '<p class="small">Add pairs from your palette that you know look good together (like the pairing ideas on your palette card). Outfits with them score higher.</p>'}
-      <p class="small">Also built in: well-known pairs (navy + camel, rust + teal, olive + burgundy, plum + forest green…) and common clashes (two brights like red + pink, muddy brown + grey, navy + black). Denim counts as a neutral.</p></div>
+    <div class="card">${(S.meta.pairs || []).length ? `<div class="row">${S.meta.pairs.map(([a, b], i) => `<button class="chip" data-rmpair="${i}"><i class="dot" style="background:${esc(a)}"></i><i class="dot" style="background:${esc(b)};margin-left:-4px"></i> ×</button>`).join('')}</div>` : '<details class="tip"><summary>ⓘ How this works</summary><p class="small">Add pairs from your palette that you know look good together (like the pairing ideas on your palette card). Outfits with them score higher.</p></details>'}
+      <details class="tip"><summary>ⓘ How this works</summary><p class="small">Also built in: well-known pairs (navy + camel, rust + teal, olive + burgundy, plum + forest green…) and common clashes (two brights like red + pink, muddy brown + grey, navy + black). Denim counts as a neutral.</p></details></div>
 
     <div class="secthead"><h2>Contrast</h2><button class="btn sm" id="goCon">${C.skin ? 'Resample' : 'Sample from a photo'}</button></div>
     <div class="card">${C.skin ? `<div class="row">${[['skin', 'Skin'], ['hair', 'Hair'], ['eyes', 'Eyes']].map(([k, n]) => C[k] ? `<span class="row" style="gap:6px"><span class="sq sm" style="background:${esc(C[k])}"></span>${n}</span>` : '').join('')}</div>
       <p>Read from photo: <b>${con ? con.level : '–'}</b> <span class="small">(lightness gap ${con?.value ?? '–'})</span></p>` : '<p class="small">Tap your skin, hair and eyes on a photo of you to work out your contrast level.</p>'}
       <div class="chips">${[['', 'Use photo reading'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']].map(([k, n]) => `<button class="chip ${(C.override || '') === k ? 'on' : ''}" data-ov="${k}">${n}</button>`).join('')}</div>
-      <p class="small">Contrast is the gap in lightness between your skin, hair and eyes. Photo lighting shifts it, so set it by hand if the reading looks off.</p></div>
+      <details class="tip"><summary>ⓘ How this works</summary><p class="small">Contrast is the gap in lightness between your skin, hair and eyes. Photo lighting shifts it, so set it by hand if the reading looks off.</p></details></div>
 
     <div class="secthead"><h2>What you rate highly</h2><button class="btn sm" id="anAll">Analyse all photos</button></div>
     <div class="card" id="insights"></div>
@@ -1275,10 +1275,10 @@ async function renderMe() {
     <p class="small">Tap one to rename or remove it.</p>
 
     <h2>Backup</h2>
-    <div class="card"><p class="small">Everything lives only on this phone. Save a backup file now and then (photos included), and keep it somewhere safe. Restoring replaces what's here.</p>
+    <div class="card"><details class="tip"><summary>ⓘ How this works</summary><p class="small">Everything lives only on this phone. Save a backup file now and then (photos included), and keep it somewhere safe. Restoring replaces what's here.</p></details>
       ${inFrame ? `<p class="small" style="color:var(--mixed)">This test preview can't save files. Backup and restore work in the installed version.</p>` : ''}
       <div class="row"><button class="btn" id="bkSave">Save backup file</button><button class="btn" id="bkLoad">Restore from file</button></div>
-      <p class="small" id="storeInfo"></p><p class="small">App version 19</p></div>
+      <p class="small" id="storeInfo"></p><p class="small">App version 20</p></div>
 
     <details class="card"><summary>What the on-device models can and can't do</summary>
       <p><b>Background removal</b> (U²-Net-p, 4.6 MB). Finds the main object in the photo. Works best on a hanger against a plain wall or door in even light. It can miss with white-on-white, sheer or lacy fabric, and it often keeps the hanger. Use Erase and Restore to fix it.</p>
@@ -1427,7 +1427,7 @@ async function renderContrast() {
   const C = S.meta.contrast;
   S.cmode ||= 'skin';
   const srcKey = C.photo || C.src;
-  view.innerHTML = `<p class="small">Pick Skin, Hair or Eyes, then hold and drag on the photo. A magnifier shows the exact spot; lift your finger to take the colour. Choose an even, daylight photo without heavy filters. For skin, tap the cheek or forehead away from shine.</p>
+  view.innerHTML = `<details class="tip"><summary>ⓘ How this works</summary><p class="small">Pick Skin, Hair or Eyes, then hold and drag on the photo. A magnifier shows the exact spot; lift your finger to take the colour. Choose an even, daylight photo without heavy filters. For skin, tap the cheek or forehead away from shine.</p></details>
     <div class="row" style="margin:8px 0"><button class="btn sm" id="cPhoto">Choose a photo of me</button>${C.src && C.photo ? '<button class="btn sm" id="cUsePal">Use palette file photo</button>' : ''}</div>
     <div class="chips" style="margin:8px 0">${[['skin', 'Skin'], ['hair', 'Hair'], ['eyes', 'Eyes']].map(([k, n]) => `<button class="chip ${S.cmode === k ? 'on' : ''}" data-cm="${k}">${C[k] ? `<i class="dot" style="background:${esc(C[k])}"></i> ` : ''}${n}</button>`).join('')}</div>
     <div class="imgwrap" id="cWrap">${srcKey ? `<canvas id="cCv"></canvas>` : '<p class="empty">Choose a photo to start.</p>'}</div>
