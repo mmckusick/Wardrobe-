@@ -7,7 +7,7 @@ const LEN_Y = { Mini: 0.58, Knee: 0.68, Midi: 0.79, Maxi: 0.93 };
 function figBox(it) {
   const c = it.category, L = it.length, k = it.kind;
   switch (c) {
-    case 'top': case 'sweater': return [0.30, 0.15, 0.70, L === 'Cropped' ? 0.42 : L === 'Long' ? 0.58 : L === 'Waist' ? 0.46 : 0.51];
+    case 'top': case 'sweater': case 'cardigan': return [0.30, 0.15, 0.70, L === 'Cropped' ? 0.42 : L === 'Long' ? 0.58 : L === 'Waist' ? 0.46 : 0.51];
     case 'dress': return [0.27, 0.15, 0.73, LEN_Y[L] || 0.72];
     case 'pants': return [0.33, 0.44, 0.67, L === 'Shorts' ? 0.62 : L === 'Cropped' ? 0.86 : 0.95];
     case 'skirt': return [0.30, 0.44, 0.70, LEN_Y[L] || 0.70];
@@ -20,7 +20,7 @@ function figBox(it) {
   return ({ Earrings: 'ears', Necklace: [0.42, 0.15, 0.58, 0.29], Scarf: [0.35, 0.12, 0.65, 0.40], Belt: [0.33, 0.425, 0.67, 0.47], Hat: [0.37, 0.0, 0.63, 0.085],
     Glasses: [0.43, 0.065, 0.57, 0.11], Bracelet: [0.17, 0.48, 0.26, 0.54], Watch: [0.17, 0.48, 0.26, 0.54], 'Hair accessory': [0.45, 0.015, 0.55, 0.06] })[k] || [0.76, 0.66, 0.92, 0.80];
 }
-const ORDER = ['hair', 'pants', 'skirt', 'shoes', 'top', 'dress', 'sweater', 'Belt', 'jacket', 'coat', 'Scarf', 'Necklace', 'Earrings', 'Hat', 'Glasses', 'Hair accessory', 'bag', 'Bracelet', 'Watch', 'accessory'];
+const ORDER = ['hair', 'pants', 'skirt', 'shoes', 'top', 'dress', 'sweater', 'cardigan', 'Belt', 'jacket', 'coat', 'Scarf', 'Necklace', 'Earrings', 'Hat', 'Glasses', 'Hair accessory', 'bag', 'Bracelet', 'Watch', 'accessory'];
 const rank = it => { const i = ORDER.indexOf(it.category === 'accessory' ? (it.kind || 'accessory') : it.category); return i < 0 ? 99 : i; };
 
 // Draw img to fit inside box [x0,y0,x1,y1] (pixels), top-aligned by default.
@@ -78,7 +78,7 @@ export function renderOnPhoto(cv, photo, a, pieces) {
   for (const { item, img } of [...pieces].sort((p, q) => rank(p.item) - rank(q.item))) {
     const c = item.category, k = item.kind;
     if (c === 'hair') continue;   // already on you in the photo
-    if (c === 'jacket' || c === 'sweater') contain(x, img, box(sh.x, sh.y - 0.18 * sw, 1.55 * sw, (hip.y - sh.y) + (item.length === 'Cropped' ? -0.2 : 0.25) * sw));
+    if (c === 'jacket' || c === 'sweater' || c === 'cardigan') contain(x, img, box(sh.x, sh.y - 0.18 * sw, 1.55 * sw, (hip.y - sh.y) + (item.length === 'Cropped' ? -0.2 : 0.25) * sw));
     else if (c === 'coat') contain(x, img, box(sh.x, sh.y - 0.18 * sw, 1.6 * sw, (item.length === 'Hip' ? hip.y + 0.2 * sw : kn + 0.1 * sw) - sh.y + 0.18 * sw));
     else if (c === 'bag') { const sx = Math.max(hipL.x || 0, hipR.x || 0, sh.x + 0.5 * sw); contain(x, img, box(sx + 0.2 * sw, hip.y - 0.35 * sw, 0.65 * sw, 0.65 * sw), 'center'); }
     else if (c === 'shoes') { const aL = P(27), aR = P(28); if (aL.ok && aR.ok) contain(x, img, box((aL.x + aR.x) / 2, Math.min(aL.y, aR.y) - 0.05 * sw, 0.8 * sw, 0.35 * sw)); else skipped.push('shoes'); }
