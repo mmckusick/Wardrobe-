@@ -23,6 +23,8 @@ const GOOD = [
   ['forest', 'camel'], ['forest', 'cream'], ['forest', 'mustard'], ['forest', 'brown'],
   ['brown', 'blue'], ['brown', 'cream'], ['brown', 'pink'], ['brown', 'denim'],
   ['mustard', 'grey'], ['mustard', 'denim'], ['mustard', 'brown'],
+  ['black', 'camel'], ['black', 'cream'], ['black', 'white'], ['denim', 'white'], ['denim', 'cream'], ['denim', 'camel'], ['navy', 'grey'], ['grey', 'mustard'], ['camel', 'white'], ['camel', 'cream'],
+  ['lavender', 'olive'], ['coral', 'cream'], ['pink', 'navy'], ['blue', 'rust'], ['green', 'camel'], ['plum', 'camel'], ['teal', 'pink'],
   ['red', 'denim'], ['red', 'camel'], ['coral', 'denim'], ['pink', 'grey'], ['lavender', 'grey'], ['lavender', 'green'], ['blue', 'camel'], ['green', 'pink'],
 ];
 // Combinations commonly described as clashing or muddy. Bright pairs only clash when both are bright.

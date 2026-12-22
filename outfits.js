@@ -1,6 +1,6 @@
 // Outfit logic: which pieces go together, how warm an outfit is, and how it scores.
 // Pure functions — no storage, no screen code.
-import { hexToLab, chroma, hue, scoreItem, colourName, deltaE00 } from './color.js';
+import { hexToLab, chroma, hue, scoreItem, colourName, deltaE00, temperature } from './color.js';
 import { pairRule, metal, family } from './pairs.js';
 
 export const WEATHER = [['hot', 'Hot', '24°+'], ['warm', 'Warm', '18–24°'], ['mild', 'Mild', '12–18°'], ['cool', 'Cool', '5–12°'], ['cold', 'Cold', 'under 5°']];
@@ -57,18 +57,37 @@ export function eligible(items, occ, t, rain, sn) {
 }
 
 // ---- colour harmony ----
+// Two colours together. Known pairings first, then colour-wheel relations judged with
+// lightness and intensity (a bright and a muted version of the same relation behave differently).
+const hueDiff = (A, B) => { let d = Math.abs(hue(A) - hue(B)); return d > 180 ? 360 - d : d; };
 function pairHarmony(A, B, own) {
   const known = pairRule(A, B, own);
   if (known) return [known.score, known.why];
-  const ca = chroma(A), cb = chroma(B);
-  const dE = Math.hypot(A[0] - B[0], A[1] - B[1], A[2] - B[2]);
-  if (ca < 12 || cb < 12) return ca < 12 && cb < 12 && dE < 8 ? [80, 'tonal neutrals'] : [90, 'with neutrals'];
-  if (dE < 12) return [88, 'tonal'];
-  let dh = Math.abs(hue(A) - hue(B)); if (dh > 180) dh = 360 - dh;
-  if (dh < 30) return [92, 'analogous'];
-  if (dh < 60) return [80, 'close hues'];
-  if (dh >= 150) return Math.min(ca, cb) < 35 ? [86, 'complementary, softened'] : [66, 'strong complementary'];
-  return ca > 40 && cb > 40 ? [45, 'hues that compete'] : [70, 'contrasting hues'];
+  const ca = chroma(A), cb = chroma(B), dL = Math.abs(A[0] - B[0]), dE = deltaE00(A, B);
+  const muted = Math.min(ca, cb), bright = Math.max(ca, cb);
+  // Neutrals: judge by temperature and depth rather than hue.
+  if (ca < 12 || cb < 12) {
+    if (ca < 12 && cb < 12) return dE < 6 ? [86, 'matching neutrals'] : dL < 10 ? [74, 'neutrals too close to read as a choice'] : [90, 'layered neutrals'];
+    const col = ca < 12 ? B : A, neu = ca < 12 ? A : B, tc = temperature(col), tn = chroma(neu) < 4 ? 0 : temperature(neu);
+    if (tn * tc < -0.15) return [82, `${tn > 0 ? 'warm' : 'cool'} neutral with a ${tc > 0 ? 'warm' : 'cool'} colour`];
+    if (chroma(col) > 60 && neu[0] > 25 && neu[0] < 70 && chroma(neu) > 5) return [84, 'clear colour against a dusty neutral'];
+    return [92, 'grounded by a neutral'];
+  }
+  if (dE < 4) return [90, 'matching colour'];
+  const dh = hueDiff(A, B);
+  if (dE < 10 && dL < 12) return [62, 'almost the same colour; reads like a near-miss'];
+  if (dh < 15) return dL >= 15 ? [94, 'tonal: light and deep of one colour'] : [84, 'same colour family'];
+  if (bright > 55 && muted < 25 && muted > 12 && Math.min(A[0], B[0]) < 45) return [66, 'a clear colour next to a muddy one'];
+  if (dh < 40) return [91, 'analogous: neighbours on the colour wheel'];
+  if (dh < 75) return dL >= 20 || muted < 30 ? [80, 'close hues with enough contrast'] : [68, 'close hues that blur together'];
+  if (dh >= 105 && dh <= 135) return muted < 35 ? [82, 'triad, softened'] : [60, 'triad, both strong'];
+  if (dh >= 140) {
+    if (muted < 35 || dL >= 25) return [88, dh >= 165 ? 'complementary, softened' : 'split complementary'];
+    if (dL < 15) return [40, 'strong complements at the same depth: they vibrate'];
+    return [68, 'strong complementary'];
+  }
+  if (temperature(A) * temperature(B) < -0.2 && muted > 30) return [58, 'warm and cool colours competing'];
+  return bright > 40 && muted > 40 ? [50, 'hues that compete'] : [72, 'contrasting hues'];
 }
 
 function colourList(pieces) {
@@ -77,18 +96,43 @@ function colourList(pieces) {
 
 export function harmony(pieces, own = []) {
   const cs = colourList(pieces);
-  let sum = 0, wsum = 0, best = null;
+  let sum = 0, wsum = 0, best = null, worst = null;
   for (let i = 0; i < cs.length; i++) for (let j = i + 1; j < cs.length; j++) {
     if (cs[i].piece === cs[j].piece) continue;
     const [h, why] = pairHarmony(cs[i].lab, cs[j].lab, own), w = cs[i].w * cs[j].w;
     sum += h * w; wsum += w;
     if (!best || w > best.w) best = { w, h, why, a: cs[i], b: cs[j] };
+    if (h < 70 && (!worst || h * (1 - w) < worst.h * (1 - worst.w))) worst = { w, h, why, a: cs[i], b: cs[j] };
   }
-  const hues = new Set(cs.filter(c => chroma(c.lab) >= 12 && c.w > 0.05).map(c => Math.round(hue(c.lab) / 40)));
   let score = wsum ? sum / wsum : 85;
-  if (hues.size > 3) score -= 10;
-  const reason = best ? (best.why.startsWith('classic') || best.why.startsWith('one of your') || best.why.includes('clash') || best.why.includes('muddy') ? `${colourName(best.a.lab)} with ${colourName(best.b.lab)}: ${best.why.replace(/^classic pair: .*/, 'a classic pair')}` : `${colourName(best.a.lab)} and ${colourName(best.b.lab)}: ${best.why}`) : '';
-  return { score: Math.round(score), reason };
+  const notes = [];
+  // Whole-outfit checks.
+  const chroms = cs.filter(c => chroma(c.lab) >= 12 && c.w > 0.04);
+  const fams = new Set(chroms.map(c => Math.round(hue(c.lab) / 40) % 9));
+  const hasNeutral = cs.some(c => chroma(c.lab) < 12 && c.w > 0.1);
+  if (fams.size > 3) { score -= 10; notes.push('more than three colours'); }
+  else if (fams.size === 3 && !hasNeutral) { score -= 5; notes.push('three colours and no neutral to rest the eye'); }
+  // 60-30-10: one colour leading reads calmer than two equal ones fighting.
+  const groups = new Map(); for (const c of cs) { const k = chroma(c.lab) < 12 ? 'n' + Math.round(c.lab[0] / 25) : 'h' + Math.round(hue(c.lab) / 40) % 9; groups.set(k, (groups.get(k) || 0) + c.w); }
+  const tot = [...groups.values()].reduce((a, b) => a + b, 0) || 1, shares = [...groups.values()].map(v => v / tot).sort((a, b) => b - a);
+  if (shares[0] >= 0.5 && groups.size >= 2 && shares[0] - shares[1] >= 0.15) { score += 3; notes.push('one colour leads, the rest support it'); }
+  else if (shares.length >= 2 && shares[0] - shares[1] < 0.08 && chroms.length >= 2 && fams.size >= 2) { score -= 4; notes.push('two colours in equal amounts compete'); }
+  // Intensity and temperature consistency.
+  if (chroms.length >= 2) {
+    const Cs = chroms.map(c => chroma(c.lab)), Ts = chroms.map(c => temperature(c.lab));
+    if (Math.max(...Cs) - Math.min(...Cs) < 20) { score += 3; notes.push('even intensity across the colours'); }
+    else if (Math.max(...Cs) > 60 && Math.min(...Cs) < 25) { score -= 4; notes.push('very clear and very dusty colours mixed'); }
+    if (Ts.every(t => t > 0.2) || Ts.every(t => t < -0.2)) { score += 2; notes.push(Ts[0] > 0 ? 'all warm colours' : 'all cool colours'); }
+    else if (chroms.length >= 3 && Ts.some(t => t > 0.4) && Ts.some(t => t < -0.4) && !hasNeutral) { score -= 4; notes.push('warm and cool mixed without a neutral between them'); }
+  }
+  // An accent that repeats a main colour ties the look together.
+  const small = cs.filter(c => ['shoes', 'bag', 'accessory'].includes(c.cat)), big = cs.filter(c => !['shoes', 'bag', 'accessory'].includes(c.cat));
+  if (small.some(s => big.some(b => deltaE00(s.lab, b.lab) < 10))) { score += 2; }
+  const fmt = x => x.why.startsWith('classic') || x.why.startsWith('one of your') ? `${colourName(x.a.lab)} with ${colourName(x.b.lab)}: ${x.why.replace(/^classic pair: .*/, 'a classic pair')}` : `${colourName(x.a.lab)} and ${colourName(x.b.lab)}: ${x.why}`;
+  const lead = worst && worst.h < 62 ? worst : best;
+  const shownNote = lead === worst ? notes.find(n => !/leads|even|all warm|all cool/.test(n)) : notes[0];
+  const reason = [lead ? fmt(lead) : '', shownNote || ''].filter(Boolean).join(' · ');
+  return { score: Math.round(Math.max(0, Math.min(100, score))), reason, notes };
 }
 
 // ---- styling rules (fixed guidelines, no AI) ----
@@ -165,7 +209,7 @@ export function accentScore(acc, outfit, ctx) {
   const [al, ah] = dr(acc);
   if (lo <= hi && (ah < lo || al > hi)) { score -= 18; reasons.push(ah < lo ? 'more casual than the outfit' : 'dressier than the outfit'); }
   if (ctx.occ && acc.occasions?.length && !acc.occasions.includes(ctx.occ)) score -= 10;
-  if (acc.rating) score += (acc.rating - 3) * 3;
+  if (acc.rating) score += (acc.rating / 2 - 3) * 3;
   if (acc.fav) score += 4;
   const d = ctx.worn?.get(acc.id);
   if (d == null || d > 14) { score += 4; if (d != null && acc.category === 'accessory') reasons.push('not worn in a while'); }
@@ -222,12 +266,14 @@ export function scoreOutfit(pieces, ctx) {
   const st = styleRules(pieces, ctx.season || '');
   reasons.push(...st.notes);
   const parts = { harmony: H.score, palette, dress: Math.round(dress), contrast: contrastScore, style: st.score };
-  const ws = [[H.score, 0.25], [palette, 0.25], [dress, 0.2], [contrastScore, 0.15], [st.score, 0.15]].filter(([v]) => v != null);
+  const ws = [[H.score, 0.3], [palette, 0.3], [contrastScore, 0.2], [st.score, 0.2]].filter(([v]) => v != null);
   const score = Math.round(ws.reduce((s, [v, w]) => s + v * w, 0) / ws.reduce((s, [, w]) => s + w, 0));
   return { score, parts, reasons };
 }
 
 // ---- generating new combinations ----
+export const BOTTOMS = new Set(['pants', 'skirt']);
+export const oneBottom = ps => ps.filter(p => p && BOTTOMS.has(p.category)).length <= 1;
 export const sig = ids => [...ids].sort().join('+');
 export const outfitSig = o => sig(o.base);
 
@@ -276,8 +322,8 @@ export function dressBase(base, pool, ctx) {
   const bag = F.bag || (bagS[0] && bagS[0].score >= 75 ? bagS[0].c : null);
   if (F.acc && !accChosen.some(a => a.id === F.acc.id)) { accChosen.unshift(F.acc); if (accChosen.length > 2) accChosen.pop(); }
   // Hairstyles: ones tagged for this occasion (or untagged), your best-rated first.
-  const hairOpts = pool.filter(p => p.category === 'hair' && (!p.occasions?.length || p.occasions.includes(occ))).sort((a, b) => ((b.fav ? 2 : 0) + (b.rating || 3)) - ((a.fav ? 2 : 0) + (a.rating || 3))).slice(0, 4);
-  const hair = F.hair || (hairOpts[0] && ((hairOpts[0].rating || 0) >= 4 || hairOpts[0].fav) ? hairOpts[0] : null);
+  const hairOpts = pool.filter(p => p.category === 'hair' && (!p.occasions?.length || p.occasions.includes(occ))).sort((a, b) => ((b.fav ? 4 : 0) + (b.rating || 6)) - ((a.fav ? 4 : 0) + (a.rating || 6))).slice(0, 4);
+  const hair = F.hair || (hairOpts[0] && ((hairOpts[0].rating || 0) >= 8 || hairOpts[0].fav) ? hairOpts[0] : null);
   return { layer, optLayer, shoes, hair, bag, acc: accChosen, notes, options: { layer: layerOpts.map(p => p.id), shoes: shoeOpts.map(p => p.id), bag: bagOpts.map(p => p.id), acc: accOpts.map(p => p.id), hair: hairOpts.map(p => p.id) } };
 }
 
@@ -304,7 +350,7 @@ export function newCombos(items, ctx, skip, worn, max = 5) {
     else if (c === 'hair') ctx.force.hair = must;
   }
   const bases = [...dresses.map(d => [d])];
-  for (const a of tops) for (const b of bottoms) bases.push([a, b]);
+  for (const a of tops) for (const b of bottoms) if (!BOTTOMS.has(a.category)) bases.push([a, b]);
   // Quick pass on the base alone, then fully dress the best ones.
   const quick = bases.filter(b => must || !skip.has(sig(b.map(p => p.id)))).map(b => {
     let s = scoreOutfit(b, ctx).score;
@@ -347,7 +393,7 @@ export function rankSaved(outfits, byId, ctx, lastWornOutfit) {
   const R = rule(ctx.occ);
   return outfits.filter(o => !o.rejected).map(o => {
     const base = o.base.map(id => byId.get(id)).filter(Boolean);
-    if (!base.length || base.some(p => p.hidden || p.status)) return null;
+    if (!base.length || base.some(p => p.hidden || p.status) || !oneBottom(base)) return null;
     if (o.occasions?.length && !o.occasions.includes(ctx.occ)) return null;
     if (o.weather?.length && !o.weather.includes(ctx.t)) return null;
     if (base.some(p => warmthFit(p, ctx.t) === false)) return null;
@@ -360,7 +406,7 @@ export function rankSaved(outfits, byId, ctx, lastWornOutfit) {
     }
     const pieces = [...base, ...chosen, ...extra];
     const sc = scoreOutfit(pieces, ctx);
-    let rank = sc.score + (o.rating ? (o.rating - 3) * 6 : 0);
+    let rank = sc.score + (o.rating ? (o.rating / 2 - 3) * 6 : 0);
     const d = lastWornOutfit.get(o.id); if (d != null && d < 7) rank -= 30;
     if (!o.occasions?.length) rank -= 5;
     if (o.seasons?.length && !(ctx.seasonNow ? o.seasons.includes(ctx.seasonNow) : o.seasons.some(s => SEASON_FOR[ctx.t].includes(s)))) rank -= 20;
@@ -386,7 +432,7 @@ export function buildCapsule(items, size, season, compatible, scoreOf) {
       else if (c.category === 'dress') g = 1.2;
       else if (c.category === 'shoes') g = chosen.some(p => p.category === 'shoes') ? 0.3 : 2.5;
       else g = chosen.some(p => ['jacket', 'coat'].includes(p.category)) ? 0.4 : (cold ? 2.5 : 0.8);
-      g += (scoreOf(c) - 50) / 100 + (c.fav ? 0.3 : 0) + ((c.rating || 3) - 3) * 0.15;
+      g += (scoreOf(c) - 50) / 100 + (c.fav ? 0.3 : 0) + ((c.rating || 6) / 2 - 3) * 0.15;
       if (!best || g > best.g) best = { c, g };
     }
     if (!best) break;

@@ -56,7 +56,7 @@ export function label(key) {
   return key;
 }
 
-// examples: [{ rating 1..5, feats: [...] }]
+// examples: [{ rating 1..5 (app ratings out of 10 are halved), feats: [...] }]
 export function train(examples) {
   if (!examples.length) return { n: 0, mean: null, eff: new Map() };
   const mean = examples.reduce((s, e) => s + e.rating, 0) / examples.length;
@@ -79,6 +79,6 @@ export function predict(model, feats) {
 export function insights(model) {
   if (!model || model.n < MIN_EXAMPLES) return [];
   return [...model.eff].filter(([, x]) => x.n >= 3 && Math.abs(x.raw) >= 0.35)
-    .map(([f, x]) => ({ f, text: label(f), diff: Math.round(x.raw * 10) / 10, n: x.n }))
+    .map(([f, x]) => ({ f, text: label(f), diff: Math.round(x.raw * 20) / 10, n: x.n }))
     .sort((a, b) => b.diff - a.diff);
 }
