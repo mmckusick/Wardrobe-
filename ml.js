@@ -147,7 +147,12 @@ export function extractSwatches(img) {
   const W = Math.round(img.width * S), H = Math.round(img.height * S);
   const c = canvas(W, H), x = c.getContext('2d', { willReadFrequently: true });
   x.drawImage(img, 0, 0, W, H);
-  const groups = findSwatchGroups(x.getImageData(0, 0, W, H).data, W, H);
+  const data = x.getImageData(0, 0, W, H).data;
+  let groups = findSwatchGroups(data, W, H);
+  // Round or textured swatches (circles, fabric photos) don't show up as flat squares; look for them as shapes on the card instead.
+  const discs = findDiscGroups(data, W, H);
+  const count = gs => gs.reduce((n, g) => n + g.swatches.length, 0);
+  if (count(discs) > count(groups)) groups = discs;
   // Return boxes in 0..1 image coordinates so the UI can outline them on the original.
   groups.forEach(g => g.swatches.forEach(s => { s.box = [s.x0 / W, s.y0 / H, (s.x1 - s.x0 + 1) / W, (s.y1 - s.y0 + 1) / H]; }));
   return groups;
@@ -265,6 +270,85 @@ export function findSwatchGroups(d, W, H) {
     const y = Math.min(...g.map(r => r.y0)), x = Math.min(...g.map(r => r.x0));
     return { y, x, swatches: g };
   });
+  groups.sort((a, b) => Math.abs(a.y - b.y) > H * 0.02 ? a.y - b.y : a.x - b.x);
+  return groups;
+}
+
+// Swatches as shapes sitting on a plain card: find the card colours, take everything else as shapes,
+// keep the round or square ones of swatch size, and group them by which card (panel) they sit on.
+export function findDiscGroups(d, W, H) {
+  const N = W * H, lab = new Float32Array(N * 3);
+  for (let p = 0; p < N; p++) lab.set(rgbToLab(d[p * 4], d[p * 4 + 1], d[p * 4 + 2]), p * 3);
+  // 1. Card colours = colours covering a big share of the page.
+  const bins = new Map(), key = p => `${Math.round(lab[p * 3] / 4)},${Math.round(lab[p * 3 + 1] / 4)},${Math.round(lab[p * 3 + 2] / 4)}`;
+  for (let p = 0; p < N; p += 2) { const k = key(p); bins.set(k, (bins.get(k) || 0) + 2); }
+  const bg = [...bins].filter(([, n]) => n > N * 0.012).map(([k]) => k.split(',').map(v => +v * 4));
+  if (!bg.length) return [];
+  const isBg = new Uint8Array(N);
+  for (let p = 0; p < N; p++) { const L = lab[p * 3], A = lab[p * 3 + 1], B = lab[p * 3 + 2]; for (const c of bg) if ((L - c[0]) ** 2 + (A - c[1]) ** 2 + (B - c[2]) ** 2 < 49) { isBg[p] = 1; break; } }
+  // 2. Label connected areas: card areas (panels) and shapes.
+  const lbl = new Int32Array(N).fill(-1), q = new Int32Array(N), comps = [];
+  for (let s0 = 0; s0 < N; s0++) {
+    if (lbl[s0] >= 0) continue;
+    const id = comps.length, b = isBg[s0]; let qh = 0, qt = 0; q[qt++] = s0; lbl[s0] = id;
+    let n = 0, x0 = W, y0 = H, x1 = 0, y1 = 0;
+    while (qh < qt) {
+      const p = q[qh++], px = p % W, py = (p / W) | 0; n++;
+      if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        if ((!dx && !dy) || (b && dx && dy)) continue;
+        const nx = px + dx, ny = py + dy; if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const nb = ny * W + nx; if (lbl[nb] >= 0 || isBg[nb] !== b) continue; lbl[nb] = id; q[qt++] = nb;
+      }
+    }
+    comps.push({ id, bg: b, n, x0, y0, x1, y1 });
+  }
+  // 3. Swatch-like shapes.
+  const minS = Math.max(18, Math.min(W, H) * 0.02), maxS = Math.max(W, H) * 0.14, sw = [];
+  for (const c of comps) {
+    if (c.bg) continue;
+    const w = c.x1 - c.x0 + 1, h = c.y1 - c.y0 + 1, ar = w / h, fill = c.n / (w * h);
+    if (w < minS || h < minS || w > maxS || h > maxS) continue;
+    const round = ar > 0.75 && ar < 1.33 && fill > 0.68 && fill < 0.9, rect = ar > 0.45 && ar < 2.2 && fill >= 0.9;
+    if (!round && !rect) continue;
+    // Colour: median of the middle, inside this shape only (textures and highlights average out).
+    const cx = (c.x0 + c.x1) / 2, cy = (c.y0 + c.y1) / 2, rx = w * 0.3, ry = h * 0.3, Ls = [], As = [], Bs = [];
+    for (let y = Math.round(cy - ry); y <= cy + ry; y++) for (let x = Math.round(cx - rx); x <= cx + rx; x++) { const p = y * W + x; if (lbl[p] !== c.id) continue; Ls.push(lab[p * 3]); As.push(lab[p * 3 + 1]); Bs.push(lab[p * 3 + 2]); }
+    if (Ls.length < 20) continue;
+    const med = a => a.sort((m, n) => m - n)[a.length >> 1];
+    // Which card is around it: most common card area just outside the shape.
+    const votes = new Map(), m = Math.max(3, Math.round(Math.min(w, h) * 0.12));
+    for (const [x, y] of [[c.x0 - m, cy], [c.x1 + m, cy], [cx, c.y0 - m], [cx, c.y1 + m], [c.x0 - m, c.y0 - m], [c.x1 + m, c.y1 + m], [c.x0 - m, c.y1 + m], [c.x1 + m, c.y0 - m]]) {
+      const X = Math.round(x), Y = Math.round(y); if (X < 0 || Y < 0 || X >= W || Y >= H) continue; const l = lbl[Y * W + X]; if (comps[l].bg) votes.set(l, (votes.get(l) || 0) + 1);
+    }
+    const panel = [...votes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? -1;
+    sw.push({ n: c.n, lab: [med(Ls), med(As), med(Bs)], x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, border: 0, panel, size: Math.sqrt(w * h) });
+  }
+  // 4. Group by layout: swatches in a row with a normal gap, and rows stacked at the usual spacing.
+  // A wider gap than usual (a panel edge) splits groups, and so does a clear change of size.
+  const ovY = (a, b) => (Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0)) / Math.min(a.y1 - a.y0, b.y1 - b.y0);
+  const ovX = (a, b) => (Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) / Math.min(a.x1 - a.x0, b.x1 - b.x0);
+  const same = (a, b) => Math.max(a.size, b.size) / Math.min(a.size, b.size) < 1.35;
+  const right = sw.map(a => { let best = null; for (const b of sw) if (b !== a && same(a, b) && ovY(a, b) > 0.5 && b.x0 > a.x0) { const g = b.x0 - a.x1; if (!best || g < best.g) best = { b, g }; } return best; });
+  const below = sw.map(a => { let best = null; for (const b of sw) if (b !== a && same(a, b) && ovX(a, b) > 0.4 && b.y0 > a.y0) { const g = b.y0 - a.y1; if (!best || g < best.g) best = { b, g }; } return best; });
+  const medOf = v => { v = v.filter(x => x != null).sort((m, n) => m - n); return v.length ? v[v.length >> 1] : null; };
+  const par = sw.map((_, i) => i), find = i => par[i] === i ? i : (par[i] = find(par[i])), idx = new Map(sw.map((s, i) => [s, i]));
+  sw.forEach((a, i) => {
+    const r = right[i], dn = below[i];
+    // gaps compared with this swatch's own size, so small and big grids are judged alike
+    if (r) { const hs = sw.filter(s => same(s, a)).map((s, k) => right[idx.get(s)]?.g); const m = medOf(hs) ?? a.size * 0.2; if (r.g <= Math.max(m * 1.7, m + a.size * 0.12)) par[find(i)] = find(idx.get(r.b)); }
+    if (dn) { const vs = sw.filter(s => same(s, a)).map(s => below[idx.get(s)]?.g); const m = medOf(vs) ?? a.size * 0.6; if (dn.g <= Math.max(m * 1.5, m + a.size * 0.15)) par[find(i)] = find(idx.get(dn.b)); }
+  });
+  const byG = new Map(); sw.forEach((s, i) => { const k = find(i); if (!byG.has(k)) byG.set(k, []); byG.get(k).push(s); });
+  const groups = [];
+  for (const items of byG.values()) {
+    if (items.length < 2) continue;
+    const spread = Math.max(...items.map(a => Math.max(...items.map(b => Math.hypot(a.lab[0] - b.lab[0], a.lab[1] - b.lab[1], a.lab[2] - b.lab[2])))));
+    if (spread < 8) continue; // icons, not a palette
+    const rowH = Math.min(...items.map(r => r.y1 - r.y0)) * 0.5;
+    items.sort((a, b) => Math.abs(a.y0 - b.y0) > rowH ? a.y0 - b.y0 : a.x0 - b.x0);
+    groups.push({ y: Math.min(...items.map(r => r.y0)), x: Math.min(...items.map(r => r.x0)), swatches: items });
+  }
   groups.sort((a, b) => Math.abs(a.y - b.y) > H * 0.02 ? a.y - b.y : a.x - b.x);
   return groups;
 }
