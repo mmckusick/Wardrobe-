@@ -76,7 +76,7 @@ async function loadAll() {
     for (const o of [...S.outfits]) {
       if (o.parent || !o.base?.length) continue;
       const ex = [o.chosen?.layer, o.chosen?.shoes, o.chosen?.bag, o.chosen?.hair, ...(o.chosen?.acc || [])].filter(Boolean);
-      if (!ex.length && !(o.photos || []).length) continue;
+      if (!ex.length) continue;  // main pieces only (even with photos) stays a base outfit
       const lk = { ...structuredClone(o), id: uid(), parent: o.id, name: 'Look 1', created: (o.created || Date.now()) + 1 };
       await db.put('outfits', lk); S.outfits.push(lk);
       for (const w of wears) if (w.outfitId === o.id) { w.outfitId = lk.id; await db.put('wears', w); }
@@ -85,6 +85,17 @@ async function loadAll() {
     }
     S.outfits.sort((a, b) => b.created - a.created);
     await db.put('meta', true, 'looks2');
+  }
+  if (!(await db.get('meta', 'looks3'))) {
+    const wears = await db.all('wears');
+    for (const k of [...S.outfits]) {
+      if (!k.parent) continue; const b = S.outfits.find(x => x.id === k.parent); if (!b) { delete k.parent; await db.put('outfits', k); continue; }
+      if ([k.chosen?.layer, k.chosen?.shoes, k.chosen?.bag, k.chosen?.hair, ...(k.chosen?.acc || [])].some(Boolean)) continue;
+      b.photos = [...(b.photos || []), ...(k.photos || [])]; if (!b.rating && k.rating) b.rating = k.rating; if (!b.coverKey && k.coverKey) b.coverKey = k.coverKey;
+      await db.put('outfits', b); await db.del('outfits', k.id); S.outfits = S.outfits.filter(x => x !== k);
+      for (const w of wears) if (w.outfitId === k.id) { w.outfitId = b.id; await db.put('wears', w); }
+    }
+    await db.put('meta', true, 'looks3');
   }
   S.wears = await db.all('wears');
   // Ratings moved from 5 stars to a score out of 10.
@@ -312,7 +323,7 @@ async function renderCloset() {
   const counts = {}; items.forEach(i => counts[i.category] = (counts[i.category] || 0) + 1);
   S.group ||= 'type';
   const fs = S.fSeason, fo = S.fOcc;
-  let list = (S.filter === 'all' ? items : items.filter(i => i.category === S.filter))
+  let list = (S.filter === 'all' ? items : S.filter === '__layer' ? items.filter(i => OF.isOverLayer(i)) : items.filter(i => i.category === S.filter))
     .filter(i => !fs || (fs === '-' ? !i.seasons?.length : i.seasons?.includes(fs)))
     .filter(i => !fo || (fo === '-' ? !i.occasions?.length : i.occasions?.includes(fo)));
   const sc = new Map(list.map(i => [i.id, roleOf(i.category) === 'hair' ? null : scoreItem(LI(i), prof, con)]));
@@ -338,7 +349,7 @@ async function renderCloset() {
   view.innerHTML = `${chead}${backupNudge()}
     ${away.length ? `<div class="card nudge"><div class="grow"><b>${away.length} away</b><p class="small">${['laundry', 'cleaner', 'repair'].map(k => [k, away.filter(i => i.status === k).length]).filter(([, n]) => n).map(([k, n]) => `${n} ${STATUS.find(x => x[0] === k)[1].toLowerCase()}`).join(' · ')}. Not suggested until they're back.</p></div>${wash.length ? '<button class="btn sm" id="allBack">Wash is done</button>' : ''}</div>` : ''}
     ${stored.length ? `<div class="card nudge"><div class="grow"><b>${stored.length} stored for the season</b><p class="small">Hidden from the closet and suggestions.</p></div><button class="btn sm" id="showStored">${S.showStored ? 'Hide them' : 'Show'}</button><button class="btn sm" id="bringBack">Bring back…</button></div>` : ''}
-    <div class="chips scroll"><button class="chip ${S.filter === 'all' ? 'on' : ''}" data-f="all">All ${items.length}</button>${CATS.filter(([k]) => counts[k]).map(([k, n]) => `<button class="chip ${S.filter === k ? 'on' : ''}" data-f="${k}">${n} ${counts[k]}</button>`).join('')}</div>
+    <div class="chips scroll"><button class="chip ${S.filter === 'all' ? 'on' : ''}" data-f="all">All ${items.length}</button>${CATS.filter(([k]) => counts[k]).map(([k, n]) => `<button class="chip ${S.filter === k ? 'on' : ''}" data-f="${k}">${n} ${counts[k]}</button>`).join('')}${items.some(i => OF.isOverLayer(i) && !['cardigan', 'jacket', 'coat'].includes(roleOf(i.category))) ? `<button class="chip ${S.filter === '__layer' ? 'on' : ''}" data-f="__layer">Tagged to go over ${items.filter(i => OF.isOverLayer(i)).length}</button>` : ''}</div>
     <details class="cf" ${S.cfOpen ? 'open' : ''}><summary>Sort &amp; filter ▾ <span class="small">· ${esc([{ new: 'By type, favourites first', recent: 'Newest added', mine: 'Favourites & rating', fit: 'Palette fit', colour: 'Light to dark', worn: 'Least worn', cpw: 'Cost per wear', vers: 'Goes with most' }[S.sort || 'new'], S.group !== 'type' ? 'by ' + (S.group === 'occ' ? 'occasion' : 'season') : '', fs ? (fs === '-' ? 'no season' : fs) : '', fo ? (fo === '-' ? 'no occasion' : fo) : '', S.showHidden ? 'incl. hidden' : ''].filter(Boolean).join(' · '))}</span></summary>
     <div class="row" style="margin-top:4px"><span class="small">Sort</span>${[['new', 'By type'], ['recent', 'Newest added'], ['mine', 'Favourites & rating'], ['fit', 'Palette fit'], ['vers', 'Goes with most'], ['colour', 'Light to dark'], ['worn', 'Least worn'], ['cpw', 'Cost per wear']].map(([k, n]) => `<button class="chip ${S.sort === k ? 'on' : ''}" data-s="${k}">${n}</button>`).join('')}
     <button class="chip ${S.showHidden ? 'on' : ''}" id="hid">Show "don't suggest"</button><button class="chip" id="storeSeason">Store a season…</button></div>
@@ -436,6 +447,8 @@ async function analysePhoto(p) {
 }
 
 // The outfit's picture: your cropped cover if you made one, else its first photo.
+// A base outfit's picture: its own photo, or a photo from one of its styled looks.
+const baseCover = o => coverOf(o) || looksOf(o).map(coverOf).find(Boolean) || null;
 const coverOf = o => o?.coverKey || o?.photos?.[o.cover || 0]?.key || o?.photos?.[0]?.key || null;
 async function collage(ids, photoKey) {
   const order = ['coat', 'jacket', 'cardigan', 'sweater', 'top', 'dress', 'pants', 'skirt', 'shoes', 'bag', 'accessory'];
@@ -465,7 +478,7 @@ async function renderOutfits(all = false) {
   const seenKey = [ctx.occ, ctx.t, ctx.rain, ctx.seasonNow, S.around].join('|'); if (S.seen?.key !== seenKey) S.seen = { key: seenKey, set: new Set(), round: 0, savedOff: 0 };
   const savedAll = savedRanked.filter(x => !x.o.parent), SN = all ? 999 : 2; if (S.seen.savedOff >= savedAll.length) S.seen.savedOff = 0;
   const saved = savedAll.slice(S.seen.savedOff, S.seen.savedOff + SN), savedMore = savedAll.length > SN;
-  const looksAll = savedRanked.filter(x => x.o.parent && S.outfits.some(b => b.id === x.o.parent)); S.seen.looksOff ||= 0; if (S.seen.looksOff >= looksAll.length) S.seen.looksOff = 0;
+  const looksAll = savedRanked.filter(x => x.o.parent && extrasOf(x.o).length && S.outfits.some(b => b.id === x.o.parent)); S.seen.looksOff ||= 0; if (S.seen.looksOff >= looksAll.length) S.seen.looksOff = 0;
   const looks = looksAll.slice(S.seen.looksOff, S.seen.looksOff + SN), looksMore = looksAll.length > SN;
   const skip = new Set([...S.outfits.map(OF.outfitSig), ...(S.meta.rejected || []), ...S.seen.set]);
   const around = S.around ? M.get(S.around) : null; if (S.around && !around) S.around = null;
@@ -491,6 +504,16 @@ async function renderOutfits(all = false) {
       if (newLooks.length >= (all ? 40 : 2)) break;
     } }
   S.fresh = fresh;
+  // Building around one piece: every saved outfit and styled look it's in, as one swipeable row.
+  let aroundCar = null;
+  if (around && !all) {
+    const rk = new Map(savedRanked.map(x => [x.o.id, x.rank]));
+    const inIt = S.outfits.filter(o => (o.parent ? extrasOf(o).length : true) && outfitPieces(o, M).some(p => p.id === around.id))
+      .map(o => ({ o, r: rk.get(o.id) ?? OF.scoreOutfit(outfitPieces(o, M), ctx).score - 15 })).sort((a, b) => b.r - a.r);
+    const cards = await Promise.all(inIt.map(async ({ o }) => { const sc = OF.scoreOutfit(outfitPieces(o, M), ctx).score; const par = o.parent ? S.outfits.find(b => b.id === o.parent) : null;
+      return `<div class="lcard"><button class="lopen" data-lopen="${esc(o.id)}">${o.parent ? await lookPic(o) : `<div class="lpic">${await collage(outfitPieces(o, M).map(p => p.id), baseCover(o))}</div>`}<span class="small"><b>${esc(outfitName(o))}</b>${par ? ` · look of ${esc(outfitName(par))}` : ''}${o.rating ? ' · ' + R10(o.rating) : ''} · <b class="${klass(sc)}">${sc}</b>${rk.has(o.id) ? '' : ' · <span class="small">not for today</span>'}</span></button><button class="btn sm pri" data-lwear="${esc(o.id)}">Wear</button></div>`; }));
+    aroundCar = `<div class="row secthead"><h2 class="grow">Your outfits with it</h2><span class="small">${inIt.length}</span></div>${inIt.length ? `<div class="lcarw">${inIt.length > 2 ? '<button class="larr l" data-larr="-1" aria-label="Previous">‹</button><button class="larr r" data-larr="1" aria-label="More">›</button>' : ''}<div class="lcar">${cards.join('')}</div></div>` : '<p class="small">Not in any saved outfit yet. New combinations with it are below.</p>'}`;
+  }
   const LL = Litems(), enough = LL.some(i => i.category === 'dress') || (LL.some(i => ['top', 'sweater'].includes(i.category)) && LL.some(i => ['pants', 'skirt'].includes(i.category)));
   view.innerHTML = `${tabs}
     <div class="tagrow"><label>Occasion${c.guessed ? ' <span class="pill">guessed</span>' : ''}</label><div class="chips scroll"><button class="chip ${c.occ === OF.ANY ? 'on' : ''}" data-occx="${OF.ANY}">Any</button>${S.meta.occasions.map(o => `<button class="chip ${c.occ === o ? 'on' : ''}" data-occx="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>
@@ -500,8 +523,8 @@ async function renderOutfits(all = false) {
     ${!around ? favNudge() : ''}
     ${!enough ? `<p class="empty">Add a few tops and bottoms (or dresses) to your closet and suggestions will show here.</p>` : ''}
     ${S.meta.plan?.[todayStr()]?.ids ? `<h2>Planned for today</h2><div class="card" id="plannedToday"></div>` : ''}
-    ${saved.length ? `<div class="row secthead"><h2 class="grow">Your outfits</h2>${savedMore ? `<span class="small">${S.seen.savedOff + 1}–${S.seen.savedOff + saved.length} of ${savedAll.length}</span><button class="btn sm" id="moreSaved">↻ ${S.seen.savedOff + SN >= savedAll.length ? 'Back to the top' : 'Show others'}</button>` : ''}</div><div id="savedList"></div>${savedAll.length > SN ? `<button class="btn ghost seeall" data-all="saved">See all ${savedAll.length} outfits ›</button>` : ''}` : ''}
-    ${looks.length ? `<div class="row secthead"><h2 class="grow">Styled looks</h2>${looksMore ? `<span class="small">${S.seen.looksOff + 1}–${S.seen.looksOff + looks.length} of ${looksAll.length}</span><button class="btn sm" id="moreLooks">↻ ${S.seen.looksOff + SN >= looksAll.length ? 'Back to the top' : 'Show others'}</button>` : ''}</div><div id="looksList"></div>${looksAll.length > SN ? `<button class="btn ghost seeall" data-all="looks">See all ${looksAll.length} styled looks ›</button>` : ''}` : ''}
+    ${aroundCar !== null ? aroundCar : saved.length ? `<div class="row secthead"><h2 class="grow">Your outfits</h2>${savedMore ? `<span class="small">${S.seen.savedOff + 1}–${S.seen.savedOff + saved.length} of ${savedAll.length}</span><button class="btn sm" id="moreSaved">↻ ${S.seen.savedOff + SN >= savedAll.length ? 'Back to the top' : 'Show others'}</button>` : ''}</div><div id="savedList"></div>${savedAll.length > SN ? `<button class="btn ghost seeall" data-all="saved">See all ${savedAll.length} outfits ›</button>` : ''}` : ''}
+    ${aroundCar === null && looks.length ? `<div class="row secthead"><h2 class="grow">Styled looks</h2>${looksMore ? `<span class="small">${S.seen.looksOff + 1}–${S.seen.looksOff + looks.length} of ${looksAll.length}</span><button class="btn sm" id="moreLooks">↻ ${S.seen.looksOff + SN >= looksAll.length ? 'Back to the top' : 'Show others'}</button>` : ''}</div><div id="looksList"></div>${looksAll.length > SN ? `<button class="btn ghost seeall" data-all="looks">See all ${looksAll.length} styled looks ›</button>` : ''}` : ''}
     ${enough ? `<div class="row secthead"><h2 class="grow">New combinations</h2>${fresh.length || S.seen.set.size ? `<button class="btn sm" id="moreCombos">↻ ${fresh.length ? 'Show others' : 'Start over'}</button>` : ''}</div>${fresh.length ? '<div id="freshList"></div><button class="btn ghost seeall" data-all="fresh">See all new combinations ›</button>' : S.seen.set.size ? `<p class="small">That's every new combination for this occasion and weather. Tap Start over to see them again.</p>` : `<p class="small">Nothing new fits this occasion and weather yet. Try another weather setting, or tag more items for ${c.occ === OF.ANY ? 'it' : esc(c.occ)}.</p>`}` : ''}
     ${newLooks.length || S.seen.lookSet.size ? `<div class="row secthead"><h2 class="grow">New styled looks</h2><button class="btn sm" id="moreNL">↻ ${newLooks.length ? 'Show others' : 'Start over'}</button></div><p class="small" style="margin:-4px 0 8px">Your outfits with extras you haven't tried with them.</p>${newLooks.length ? '<div id="nlList"></div><button class="btn ghost seeall" data-all="nl">See all new styled looks ›</button>' : '<p class="small">That\'s every new idea for now.</p>'}` : ''}
     <details class="tip"><summary>ⓘ How this works</summary><p class="small">Your outfits are main pieces you've saved, shown with their usual extras. Styled looks are the same main pieces with a specific layer, shoes and jewellery, with their own photos and rating. The big number is the fixed logic: colour harmony, palette, contrast and styling rules. Dressiness only decides which pieces fit the occasion; it doesn't change the score. "From your ratings" is learned only from your own star ratings and is shown separately; it nudges the order once there are ${LR.MIN_EXAMPLES}+ ratings.</p></details>`;
@@ -521,6 +544,7 @@ async function renderOutfits(all = false) {
   $('#clearAround') && ($('#clearAround').onclick = () => { S.around = null; renderOutfits(all); });
   $('#pickAround') && ($('#pickAround').onclick = () => aroundSheet());
   view.querySelectorAll('[data-fn]').forEach(b => b.onclick = () => { S.around = b.dataset.fn; renderOutfits(all); });
+  if (aroundCar !== null) bindCarousel(view);
   view.querySelectorAll('[data-all]').forEach(b => b.onclick = () => { S.olistKind = b.dataset.all; go('olist'); });
   $('#moreLooks') && ($('#moreLooks').onclick = () => { S.seen.looksOff += SN; const h = $('#moreLooks').closest('.secthead'), y = h ? h.getBoundingClientRect().top + scrollY - 70 : scrollY; renderOutfits(all).then(() => scrollTo(0, y)); });
   $('#moreNL') && ($('#moreNL').onclick = () => { if (newLooks.length) newLooks.forEach(n => S.seen.lookSet.add(n.key)); else S.seen.lookSet.clear(); const h = $('#moreNL').closest('.secthead'), y = h ? h.getBoundingClientRect().top + scrollY - 70 : scrollY; renderOutfits(all).then(() => scrollTo(0, y)); });
@@ -532,7 +556,7 @@ async function renderOutfits(all = false) {
   const savedCards = async (sl, list) => { if (sl) for (const r of list) {
     const o = r.o, ids = [...outfitPieces(o).map(p => p.id), r.todayLayer].filter(Boolean);
     const el = document.createElement('div'); el.className = 'oacc';
-    gridTile(sl, el, `${o.parent ? await lookPic(o) : await collage(ids, coverOf(o))}<div class="ometa"><span class="grow">${o.parent ? `${esc(outfitName(o))} <span class="small">of ${esc(outfitName(S.outfits.find(b => b.id === o.parent) || {}))}</span>` : esc(outfitName(o))}${o.rating ? ` · ${R10(o.rating)}` : ''}</span><b class="${klass(r.score)}">${r.score}</b></div>`);
+    gridTile(sl, el, `${o.parent ? await lookPic(o) : await collage(ids, baseCover(o))}<div class="ometa"><span class="grow">${o.parent ? `${esc(outfitName(o))} <span class="small">of ${esc(outfitName(S.outfits.find(b => b.id === o.parent) || {}))}</span>` : esc(outfitName(o))}${o.rating ? ` · ${R10(o.rating)}` : ''}</span><b class="${klass(r.score)}">${r.score}</b></div>`);
     el.innerHTML = `<div class="row"><b class="grow">${esc(o.name || (o.occasions || []).join(', ') || 'Saved outfit')}</b><b class="${klass(r.score)}" style="font-size:22px">${r.score}</b></div>
       ${partsHTML(r)}${learnedHTML(r.learned)}<p class="small">${esc(r.reasons.join(' · '))}${r.todayLayer ? ' · adds a layer from its swaps for today' : ''}${(() => { const t = o.hair ? `Hair: ${o.hair.toLowerCase()}` : hairTip(o, outfitPieces(o)); return t ? ' · ' + esc(t) : ''; })()}${W.outfits.has(o.id) ? ` · last worn ${W.outfits.get(o.id) === 0 ? 'today' : W.outfits.get(o.id) + ' days ago'}${(() => { const w = S.wears.filter(x => x.outfitId === o.id && x.note).sort((a, b) => b.date.localeCompare(a.date))[0]; return w ? ` (${esc(w.note)})` : ''; })()}` : ''}</p>
       ${!o.parent ? `<div class="tagrow" style="margin:8px 0 4px"><label>Styled looks</label>${await looksCarousel(o)}</div>` : ''}
@@ -620,7 +644,7 @@ async function saveCombo(r, c) {
   toast(had ? `Added as a styled look of ${outfitName(base)}` : 'Saved: base outfit and a styled look'); return o;
 }
 const baseFor = ids => S.outfits.find(o => !o.parent && o.base.length && OF.sig(o.base) === OF.sig(ids));
-const looksOf = o => S.outfits.filter(x => x.parent === o.id);
+const looksOf = o => S.outfits.filter(x => x.parent === o.id && extrasOf(x).length);
 const outfitName = o => o.name || (o.occasions || []).join(', ') || (o.parent ? 'Styled look' : 'Saved outfit');
 const nextLookName = base => `Look ${looksOf(base).length + 1}`;
 const extrasOf = o => [o.chosen?.layer, o.chosen?.shoes, o.chosen?.bag, o.chosen?.hair, ...(o.chosen?.acc || [])].filter(Boolean);
@@ -648,10 +672,11 @@ async function lookPic(o, extra = null) {
 // Carousel of a base outfit's styled looks, with a card at the end for a new one.
 async function looksCarousel(base) {
   const ks = looksOf(base);
-  return `<div class="lcar">${(await Promise.all(ks.map(async k => `<div class="lcard"><button class="lopen" data-lopen="${esc(k.id)}">${await lookPic(k)}<span class="small"><b>${esc(outfitName(k))}</b>${k.rating ? ' · ' + R10(k.rating) : ''}${k.photos?.length ? ' · 📷' : ''}</span></button><button class="btn sm pri" data-lwear="${esc(k.id)}">Wear</button></div>`))).join('')}
-    <button class="lcard lnew" data-lnew="${esc(base.id)}"><span>+</span><span class="small">New look</span></button></div>`;
+  return `<div class="lcarw">${ks.length > 1 ? '<button class="larr l" data-larr="-1" aria-label="Previous looks">‹</button><button class="larr r" data-larr="1" aria-label="More looks">›</button>' : ''}<div class="lcar">${(await Promise.all(ks.map(async k => `<div class="lcard"><button class="lopen" data-lopen="${esc(k.id)}">${await lookPic(k)}<span class="small"><b>${esc(outfitName(k))}</b>${k.rating ? ' · ' + R10(k.rating) : ''}${k.photos?.length ? ' · 📷' : ''}</span></button><button class="btn sm pri" data-lwear="${esc(k.id)}">Wear</button></div>`))).join('')}
+    <button class="lcard lnew" data-lnew="${esc(base.id)}"><span>+</span><span class="small">New look</span></button></div></div>`;
 }
 function bindCarousel(root) {
+  root.querySelectorAll('[data-larr]').forEach(b => b.onclick = e => { e.stopPropagation(); const car = b.parentElement.querySelector('.lcar'); car.scrollBy({ left: +b.dataset.larr * car.clientWidth * 0.9, behavior: 'smooth' }); });
   root.querySelectorAll('[data-lopen]').forEach(b => b.onclick = () => openOutfit(S.outfits.find(x => x.id === b.dataset.lopen)));
   root.querySelectorAll('[data-lwear]').forEach(b => b.onclick = () => { const k = S.outfits.find(x => x.id === b.dataset.lwear); logWear(k, outfitPieces(k).map(p => p.id)); });
   root.querySelectorAll('[data-lnew]').forEach(b => b.onclick = () => { const bo = S.outfits.find(x => x.id === b.dataset.lnew); openOutfit(bo); toast('Pick extras below, then save as a styled look', 2600); });
@@ -676,7 +701,7 @@ async function renderSaved(tabs) {
   if (S.ssort === 'today') { const ctx = ctxFor(todayCtx()); const rk = new Map(OF.rankSaved(list, M, { ...ctx, occ: OF.ANY, t: -1, seasonNow: OF.ANY }, W.outfits).map(x => [x.o.id, x.rank + mixAdjust(x.o, W)])); order = (a, b) => (rk.get(b.id) ?? -999) - (rk.get(a.id) ?? -999); }
   else if (S.ssort === 'new') order = (a, b) => (b.created || 0) - (a.created || 0);
   else { const favs = o => outfitPieces(o, M).filter(p => p.fav).length; order = (a, b) => ((b.rating || 0) - (a.rating || 0)) || (favs(b) - favs(a)) || ((b.created || 0) - (a.created || 0)); }
-  const bases = list.filter(o => !o.parent).sort(order), lks = list.filter(o => o.parent).sort(order);
+  const bases = list.filter(o => !o.parent).sort(order), lks = list.filter(o => o.parent && extrasOf(o).length).sort(order);
   const occs = S.meta.occasions.filter(g => S.outfits.some(o => o.occasions?.includes(g)));
   view.innerHTML = `${tabs}${!S.outfits.length ? `<p class="empty">No saved outfits yet. Save one from Today, or tap "+ Outfit" to put one together or start from a photo of you.</p>` : `
     <div class="chips scroll" style="margin-bottom:6px"><span class="small" style="align-self:center;flex:none">Sort</span>${[['fav', 'Favourites & rating'], ['today', 'Best fit'], ['new', 'Newest']].map(([k, n]) => `<button class="chip ${S.ssort === k ? 'on' : ''}" data-ssort="${k}">${n}</button>`).join('')}</div>
@@ -693,7 +718,7 @@ async function renderSaved(tabs) {
     for (const o of arr) {
       const el = document.createElement('button'); el.className = 'ocard';
       const par = o.parent ? S.outfits.find(b => b.id === o.parent) : null, nk = o.parent ? 0 : looksOf(o).length;
-      el.innerHTML = `${await collage(outfitPieces(o).map(p => p.id), coverOf(o))}<span class="small">${esc(outfitName(o))}${par ? ` <span class="small">of ${esc(outfitName(par))}</span>` : ''}${o.rating ? ' · ' + R10(o.rating) : ''}${nk ? ` · ${nk} look${nk > 1 ? 's' : ''}` : ''}${o.weather?.length ? ' · ' + o.weather.map(t => OF.WEATHER[t][1]).join('/') : ''}</span>`;
+      el.innerHTML = `${o.parent ? await lookPic(o) : await collage(outfitPieces(o).map(p => p.id), baseCover(o))}<span class="small">${esc(outfitName(o))}${par ? ` <span class="small">of ${esc(outfitName(par))}</span>` : ''}${o.rating ? ' · ' + R10(o.rating) : ''}${nk ? ` · ${nk} look${nk > 1 ? 's' : ''}` : ''}${o.weather?.length ? ' · ' + o.weather.map(t => OF.WEATHER[t][1]).join('/') : ''}</span>`;
       el.onclick = () => openOutfit(o); box.append(el);
     }
   }
@@ -736,7 +761,7 @@ async function renderOutfit() {
     <div class="row" style="margin:4px 0 8px"><button class="btn pri grow" id="tryOn">Try on and swap</button><button class="btn" id="shareO">Share picture</button></div>
     ${parent ? `<div class="card nudge"><div class="grow"><b>Styled look</b><p class="small">of ${esc(outfitName(parent))}. Main pieces come from that outfit; this look keeps its own extras, photos and rating.</p></div><button class="btn sm" id="openParent">Open outfit</button></div>` : ''}
     ${!o.parent && !od.isNew ? `<div class="tagrow"><label>Styled looks <span class="small">· this outfit with shoes, layers, jewellery</span></label>${await looksCarousel(o)}</div>` : ''}
-    <div class="tagrow"><label>Photos of you in it${!o.parent && !od.isNew ? ' <span class="small">· saved on a styled look with the extras picked below</span>' : ''}</label><div class="slot">${(await Promise.all(o.photos.map(async (p, i) => `<div class="mephoto"><button class="phbtn" data-pv="${i}"><img src="${await imgURL(p.key)}" alt="Photo ${i + 1}">${p.analysis ? (p.analysis.error ? '<span class="phtag">No body found</span>' : p.analysis.face?.score != null ? `<span class="phtag"><i class="dot" style="background:${esc(p.analysis.face.hex)}"></i> face ${p.analysis.face.score}</span>` : '<span class="phtag">Analysed</span>') : '<span class="phtag">Analysing…</span>'}</button><select class="prsel" data-prs="${i}" aria-label="Rate this photo"><option value="">Rate /10</option>${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<option value="${n}" ${p.rating === n ? 'selected' : ''}>${n}/10</option>`).join('')}</select><button class="btn sm ghost" data-prot="${i}" aria-label="Rotate photo">↻</button><button class="btn sm" data-pcrop="${i}">${(o.cover || 0) === i && o.coverKey ? 'Re-crop picture' : o.photos.length > 1 && (o.cover || 0) !== i ? 'Use as picture' : 'Crop picture'}</button><button class="btn sm" data-pfind="${i}">Find pieces</button><button class="btn sm ghost danger" data-pdel="${i}">Remove</button></div>`))).join('')}<button class="sthumb add tall" id="addPh">+ Photo of me</button></div>
+    <div class="tagrow"><label>Photos of you in it${!o.parent && !od.isNew ? ' <span class="small">· with extras picked below, the photo goes on a new styled look</span>' : ''}</label><div class="slot">${(await Promise.all(o.photos.map(async (p, i) => `<div class="mephoto"><button class="phbtn" data-pv="${i}"><img src="${await imgURL(p.key)}" alt="Photo ${i + 1}">${p.analysis ? (p.analysis.error ? '<span class="phtag">No body found</span>' : p.analysis.face?.score != null ? `<span class="phtag"><i class="dot" style="background:${esc(p.analysis.face.hex)}"></i> face ${p.analysis.face.score}</span>` : '<span class="phtag">Analysed</span>') : '<span class="phtag">Analysing…</span>'}</button><select class="prsel" data-prs="${i}" aria-label="Rate this photo"><option value="">Rate /10</option>${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<option value="${n}" ${p.rating === n ? 'selected' : ''}>${n}/10</option>`).join('')}</select><button class="btn sm ghost" data-prot="${i}" aria-label="Rotate photo">↻</button><button class="btn sm" data-pcrop="${i}">${(o.cover || 0) === i && o.coverKey ? 'Re-crop picture' : o.photos.length > 1 && (o.cover || 0) !== i ? 'Use as picture' : 'Crop picture'}</button><button class="btn sm" data-pfind="${i}">Find pieces</button><button class="btn sm ghost danger" data-pdel="${i}">Remove</button></div>`))).join('')}<button class="sthumb add tall" id="addPh">+ Photo of me</button></div>
       <details class="tip"><summary>ⓘ How this works</summary><p class="small">Rate how the outfit looks on you in each photo. Tap a photo to see the colour under your face and where hems and waistlines fall.</p></details></div>
     <div class="tagrow"><label>Main pieces <span class="small">· tap one to edit it</span></label><div class="slot">${(await Promise.all(o.base.map(async id => M.get(id) ? `<button class="sthumb on" data-edit="${id}" aria-label="Edit this piece">${await th(id)}<span class="pen">✎</span></button>` : ''))).join('')}<button class="sthumb add" data-manage="base" ${o.parent ? 'hidden' : ''}>${o.base.length ? 'Edit' : '+ From my closet'}</button>${o.photos.length ? `<button class="sthumb add" data-pfind="0">Find in my photo</button>` : ''}</div>
       ${!o.base.length ? `<p class="small">${o.photos.length ? '"Find in my photo" outlines what you\'re wearing in your photo, matches it to your closet, and lets you add anything new straight from the photo.' : 'Pieces come from your closet. If they\'re not in it yet, add a photo of you in the outfit and use "Find in my photo", or add them from the picker.'}</p>` : ''}</div>
@@ -784,7 +809,7 @@ async function renderOutfit() {
   $('#shareO').onclick = () => { if (!o.base.length) { toast('Add the main pieces first'); return; } shareOutfit(o); };
   $('#tryOn').onclick = () => { if (!o.base.length) { toast('Add the main pieces first'); return; } S.tb = { o }; go('tryon'); };
   $('#addPh').onclick = async () => { const [f] = await pickPhoto(); if (!f) return;
-    if (!o.parent && !od.isNew) { const lk = await makeLook(o, o.chosen); await addPhoto(lk, f); await db.put('outfits', lk); toast(`Photo saved on a new styled look, ${lk.name}`); o.chosen = EMPTY(); openOutfit(lk); return; }
+    if (!o.parent && !od.isNew && extrasSig(o)) { const lk = await makeLook(o, o.chosen); await addPhoto(lk, f); await db.put('outfits', lk); toast(`Photo saved on a new styled look, ${lk.name}, with the extras picked`); o.chosen = EMPTY(); openOutfit(lk); return; }
     await addPhoto(o, f); renderOutfit(); };
   view.querySelectorAll('[data-pv]').forEach(b => b.onclick = () => { S.pv = { o, i: +b.dataset.pv }; go('photo'); });
   view.querySelectorAll('[data-pfind]').forEach(b => b.onclick = () => startFromPhoto(null, od, +b.dataset.pfind));
@@ -794,10 +819,10 @@ async function renderOutfit() {
   $('#onotes').oninput = e => o.notes = e.target.value;
   const save = async () => { S.model = null; if (!o.base.length) { toast('Add at least one main piece'); return false; } o.updated = Date.now(); S.model = null;
     // Main pieces only = base outfit. With extras or photos = a styled look of that base (made if needed).
-    if (!o.parent && (extrasSig(o) || o.photos.length)) {
+    if (!o.parent && extrasSig(o)) {
       if (od.isNew) { const had = baseFor(o.base), b = await ensureBase(o); o.parent = b.id; o.name ||= nextLookName(b); toast(had ? `Saved as a styled look of ${outfitName(b)}` : 'Saved: base outfit and a styled look'); }
       else { if (looksOf(o).some(k => extrasSig(k) === extrasSig(o)) && !o.photos.length) { toast('A styled look with these extras already exists'); return false; }
-        const lk = await makeLook(o, o.chosen, { photos: o.photos, rating: null }); o.chosen = EMPTY(); o.photos = []; delete o.coverKey; await db.put('outfits', o); toast(`Saved as ${lk.name}`); return lk; }
+        const lk = await makeLook(o, o.chosen, { rating: null }); o.chosen = EMPTY(); await db.put('outfits', o); toast(`Saved as ${lk.name}`); return lk; }
     } else if (od.isNew && !o.parent && baseFor(o.base)) { toast('Already saved'); return baseFor(o.base); }
     if (!o.parent) for (const k of looksOf(o)) if (OF.sig(k.base) !== OF.sig(o.base)) { k.base = [...o.base]; await db.put('outfits', k); }
     await db.put('outfits', o); const i = S.outfits.findIndex(x => x.id === o.id); if (i >= 0) S.outfits[i] = o; else S.outfits.unshift(o); od.isNew = false; return o; };
@@ -1683,7 +1708,9 @@ function renderEdit(keepStage) {
     ed.cut = ML.renderCutout(ed.img, ed.mask); ed.status = 'Rotated. Tap Save to keep it.'; renderEdit();
   }));
   $('#redo') && ($('#redo').onclick = async () => { ed.status = 'Removing background…'; renderEditStatus(); try { ed.mask = await ML.removeBackground(ed.img); ed.cut = ML.renderCutout(ed.img, ed.mask); it.colours = ML.coloursFromCutout(ed.img, ed.mask); ed.status = ''; } catch (e) { ed.status = 'Could not run: ' + e.message; } renderEdit(true); drawStage(); });
-  $('#copyLast') && ($('#copyLast').onclick = () => { const lt = ed.lastTags; for (const k of ['warmth', 'dress', 'seasons', 'occasions', 'fabric', 'pattern', 'fit', 'extras']) if (lt[k] != null) it[k] = structuredClone(lt[k]); upgrade(it); renderEdit(true); toast('Copied tags from the last item'); });
+  $('#copyLast') && ($('#copyLast').onclick = () => { const lt = ed.lastTags; for (const k of ['warmth', 'dress', 'seasons', 'occasions', 'fabric', 'pattern', 'fit', 'extras']) if (lt[k] != null) it[k] = structuredClone(lt[k]);
+    // Layering tags describe one piece, so they don't carry over.
+    it.extras = (it.extras || []).filter(e => !e.startsWith('Layering piece') && !e.startsWith('Base layer')); upgrade(it); renderEdit(true); toast('Copied tags from the last item'); });
   $('#notes').oninput = e => it.notes = e.target.value;
   $('#iname').oninput = e => it.name = e.target.value;
   view.querySelectorAll('[data-st]').forEach(b => b.onclick = () => { it.status = b.dataset.st || null; view.querySelectorAll('[data-st]').forEach(x => x.classList.toggle('on', x === b)); });
@@ -1866,7 +1893,7 @@ async function renderMe() {
     <div class="card"><details class="tip"><summary>ⓘ How this works</summary><p class="small">Everything lives only on this phone. Save a backup file now and then (photos included), and keep it somewhere safe. Restoring replaces what's here.</p></details>
       ${inFrame ? `<p class="small" style="color:var(--mixed)">This test preview can't save files. Backup and restore work in the installed version.</p>` : ''}
       <div class="row"><button class="btn" id="bkSave">Save backup file</button><button class="btn" id="bkLoad">Restore from file</button></div>
-      <p class="small" id="storeInfo"></p><p class="small">App version 34</p></div>
+      <p class="small" id="storeInfo"></p><p class="small">App version 37</p></div>
     <h2>Item colours</h2>
     <div class="card"><p class="small">Re-read the colours of every item with the newer colour reading and lighting correction. Colours you picked yourself with the dropper are kept.</p><button class="btn" id="rereadAll">Re-read all item colours</button><p class="small" id="rereadInfo"></p></div>
 

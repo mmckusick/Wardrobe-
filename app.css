@@ -238,3 +238,6 @@ input[type=range]{accent-color:var(--acc)}
 .iphimg{height:110px;display:flex;align-items:center;justify-content:center}.iphimg img{max-width:100%;max-height:110px;object-fit:contain}
 .iphc.main{outline:2px solid var(--acc)}
 .iphadd{align-items:center;justify-content:center;color:var(--acc);font-size:28px;cursor:pointer}
+.lcarw{position:relative}
+.larr{position:absolute;top:44%;z-index:2;width:34px;height:34px;border-radius:50%;border:0;background:var(--card);box-shadow:var(--shadow);color:var(--acc);font-size:22px;line-height:1;padding:0;transform:translateY(-50%)}
+.larr.l{left:-6px}.larr.r{right:-6px}
