@@ -24,18 +24,28 @@ const ORDER = ['hair', 'pants', 'skirt', 'shoes', 'top', 'dress', 'sweater', 'ca
 const rank = it => { const i = ORDER.indexOf(it.category === 'accessory' ? (it.kind || 'accessory') : it.category); return i < 0 ? 99 : i; };
 
 // Draw img to fit inside box [x0,y0,x1,y1] (pixels), top-aligned by default.
+// Your own moves and resizes from the try-on screen: { dx, dy } as a share of the picture's width, s = scale.
+let CUR = null; export let lastPlaced = [];
+function put(x, img, sx, sy, sw0, sh0, X, Y, w, h) {
+  const a = CUR?.adj, W = x.canvas.width;
+  if (a) { const s = a.s || 1, cx = X + w / 2 + (a.dx || 0) * W, cy = Y + h / 2 + (a.dy || 0) * W; w *= s; h *= s; X = cx - w / 2; Y = cy - h / 2; }
+  x.drawImage(img, sx, sy, sw0, sh0, X, Y, w, h);
+  if (CUR) CUR.rects.push([X, Y, w, h]);
+}
 function contain(x, img, [x0, y0, x1, y1], align = 'top') {
   const bw = x1 - x0, bh = y1 - y0, s = Math.min(bw / img.width, bh / img.height);
   const w = img.width * s, h = img.height * s;
-  x.drawImage(img, x0 + (bw - w) / 2, align === 'top' ? y0 : y0 + (bh - h) / 2, w, h);
+  put(x, img, 0, 0, img.width, img.height, x0 + (bw - w) / 2, align === 'top' ? y0 : y0 + (bh - h) / 2, w, h);
 }
+function begin(p) { CUR = { id: p.id, adj: p.adj, rects: [] }; }
+function end() { if (CUR?.rects.length) { const r = CUR.rects, x0 = Math.min(...r.map(q => q[0])), y0 = Math.min(...r.map(q => q[1])), x1 = Math.max(...r.map(q => q[0] + q[2])), y1 = Math.max(...r.map(q => q[1] + q[3])); lastPlaced.push({ id: CUR.id, rect: [x0, y0, x1 - x0, y1 - y0] }); } CUR = null; }
 function earrings(x, img, pts, size) {
   // A pair photographed side by side is split in two; a single earring is drawn at both ears.
   const pair = img.width / img.height > 1.2;
   pts.forEach((p, i) => {
     const sx = pair ? (i ? img.width / 2 : 0) : 0, sw = pair ? img.width / 2 : img.width;
     const s = size / Math.max(sw, img.height), w = sw * s, h = img.height * s;
-    x.drawImage(img, sx, 0, sw, img.height, p.x - w / 2, p.y, w, h);
+    put(x, img, sx, 0, sw, img.height, p.x - w / 2, p.y, w, h);
   });
 }
 
@@ -54,10 +64,14 @@ function drawFigure(x) {
 export function renderFigure(cv, pieces) {
   const { W, H } = FIG; cv.width = W; cv.height = H;
   const x = cv.getContext('2d'); x.clearRect(0, 0, W, H); drawFigure(x);
-  for (const { item, img } of [...pieces].sort((a, b) => rank(a.item) - rank(b.item))) {
-    const b = figBox(item);
-    if (b === 'ears') { earrings(x, img, [{ x: W * 0.437, y: H * 0.085 }, { x: W * 0.563, y: H * 0.085 }], W * 0.06); continue; }
-    contain(x, img, [b[0] * W, b[1] * H, b[2] * W, b[3] * H], ['bag', 'accessory', 'hair'].includes(item.category) && item.kind !== 'Scarf' ? 'center' : 'top');
+  // Main pieces first, then whatever goes over them (cardigan or other layer, then jackets), jewellery always on top.
+  const rk = p => p.layer && !['jacket', 'coat'].includes(p.item.category) ? ORDER.indexOf('cardigan') + 0.5 : rank(p.item);
+  lastPlaced = [];
+  for (const p of [...pieces].sort((a, b) => rk(a) - rk(b))) {
+    const { item, img } = p, b = figBox(item); begin(p);
+    if (b === 'ears') earrings(x, img, [{ x: W * 0.437, y: H * 0.085 }, { x: W * 0.563, y: H * 0.085 }], W * 0.06);
+    else contain(x, img, [b[0] * W, b[1] * H, b[2] * W, b[3] * H], ['bag', 'accessory', 'hair'].includes(item.category) && item.kind !== 'Scarf' ? 'center' : 'top');
+    end();
   }
 }
 
@@ -75,8 +89,10 @@ export function renderOnPhoto(cv, photo, a, pieces) {
   const neckY = mouth ? (mouth.y + sh.y) / 2 + 0.05 * sw : sh.y - 0.2 * sw;
   const box = (cx, y0, w, h) => [cx - w / 2, y0, cx + w / 2, y0 + h];
   const skipped = [];
-  for (const { item, img } of [...pieces].sort((p, q) => rank(p.item) - rank(q.item))) {
-    const c = item.category, k = item.kind;
+  const rk = p => p.layer && !['jacket', 'coat'].includes(p.item.category) ? ORDER.indexOf('cardigan') + 0.5 : rank(p.item);
+  lastPlaced = [];
+  for (const pc of [...pieces].sort((p, q) => rk(p) - rk(q))) {
+    const { item, img } = pc, c = item.category, k = item.kind; end(); begin(pc);
     if (c === 'hair') continue;   // already on you in the photo
     if (c === 'jacket' || c === 'sweater' || c === 'cardigan') contain(x, img, box(sh.x, sh.y - 0.18 * sw, 1.55 * sw, (hip.y - sh.y) + (item.length === 'Cropped' ? -0.2 : 0.25) * sw));
     else if (c === 'coat') contain(x, img, box(sh.x, sh.y - 0.18 * sw, 1.6 * sw, (item.length === 'Hip' ? hip.y + 0.2 * sw : kn + 0.1 * sw) - sh.y + 0.18 * sw));
@@ -91,6 +107,7 @@ export function renderOnPhoto(cv, photo, a, pieces) {
     else if ((k === 'Bracelet' || k === 'Watch') && (P(15).ok || P(16).ok)) { const w = P(15).ok ? P(15) : P(16); contain(x, img, box(w.x, w.y - 0.1 * sw, 0.22 * sw, 0.2 * sw), 'center'); }
     else skipped.push((k || CAT_WORD[c] || c).toLowerCase());
   }
+  end();
   return skipped;
 }
 const CAT_WORD = { accessory: 'accessory' };

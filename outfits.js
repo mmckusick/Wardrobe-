@@ -371,7 +371,7 @@ export function newCombos(items, ctx, skip, worn, max = 5) {
     let sc = scoreOutfit(pieces, ctx), added = false;
     if (!d.layer && d.optLayer && cardis < Math.ceil(max / 2)) {
       const p2 = [...pieces, d.optLayer], s2 = scoreOutfit(p2, ctx);
-      if (s2.score >= sc.score - 3) { d.layer = d.optLayer; pieces = p2; sc = s2; added = true; cardis++; sc.reasons = [`${(d.optLayer.name || 'cardigan').toLowerCase()} added over it (optional)`, ...sc.reasons]; }
+      if (s2.score >= sc.score - 3) { d.layer = d.optLayer; pieces = p2; sc = s2; added = true; cardis++; sc.reasons = [`${(d.optLayer.name || (d.optLayer.catLabel || d.optLayer.category)).toLowerCase()} added over it (optional)`, ...sc.reasons]; }
     }
     out.push({ base: b.map(p => p.id), layer: d.layer?.id || null, layerOptional: added, shoes: d.shoes?.id || null, hair: d.hair?.id || null, bag: d.bag?.id || null, acc: d.acc.map(a => a.id), accNotes: d.notes, options: d.options, ...sc });
     b.forEach(p => uses.set(p.id, (uses.get(p.id) || 0) + 1));

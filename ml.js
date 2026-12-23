@@ -209,6 +209,8 @@ export async function guessType(cutout, mask) {
   // Shape hint: tall narrow items lean to pants/dress/coat, short wide ones to shoes/bags.
   const ar = b.h / b.w;
   const shape = { pants: ar > 1.6 ? 1.4 : 1, dress: ar > 1.5 ? 1.3 : 1, coat: ar > 1.3 ? 1.2 : 1, shoes: ar < 0.9 ? 1.4 : 0.8, bag: ar < 1.2 ? 1.2 : 0.9 };
+  // ImageNet's "cardigan" fires for many knit tops and sweaters; only trust it when it clearly wins.
+  if (by.cardigan) { const others = Object.entries(by).filter(([t]) => t !== 'cardigan').reduce((s2, [, p]) => s2 + p, 0); if (by.cardigan < 0.55 * (by.cardigan + others) || by.cardigan < 0.35) { by.sweater = (by.sweater || 0) + by.cardigan * 0.6; by.top = (by.top || 0) + by.cardigan * 0.4; delete by.cardigan; } }
   const list = Object.entries(by).map(([type, p]) => ({ type, p: p * (shape[type] || 1) }));
   const tot = list.reduce((s2, l) => s2 + l.p, 0) || 1;
   list.forEach(l => l.p /= tot);
