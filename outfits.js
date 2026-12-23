@@ -24,12 +24,15 @@ const RULES = {
   'Summer casual': { range: [1, 2] },
 };
 export const seasonsFor = t => SEASON_FOR[t];
-export const rule = occ => RULES[occ] || { range: [1, 3] };
+export const ANY = '*';
+const anyT = t => t == null || t < 0;
+export const rule = occ => occ === ANY ? { range: [0, 4] } : RULES[occ] || { range: [1, 3] };
 
 const AREA = { dress: 1, top: 0.55, sweater: 0.55, cardigan: 0.45, pants: 0.45, skirt: 0.45, jacket: 0.5, coat: 0.6, shoes: 0.12, bag: 0.1, accessory: 0.05 };
 const NEAR_FACE = new Set(['top', 'sweater', 'cardigan', 'dress', 'jacket', 'coat']);
 const wr = it => it.warmth || [0, 4];
 const dr = it => it.dress || [0, 4];
+export const isOverLayer = it => (it.extras || []).some(e => e.startsWith('Layering piece'));
 const isBaseLayer = it => (it.extras || []).some(e => e.startsWith('Base layer'));
 const moves = it => (it.extras || []).includes('Moves well');
 
@@ -40,9 +43,10 @@ function coverageOK(it) {
   if (['Mini', 'Shorts'].includes(it.length)) return false;
   return true;
 }
-function seasonOK(it, t, sn) { return !it.seasons?.length || (sn ? it.seasons.includes(sn) : it.seasons.some(s => SEASON_FOR[t].includes(s))); }
+function seasonOK(it, t, sn) { if (sn === ANY || (!sn && anyT(t))) return true; return !it.seasons?.length || (sn ? it.seasons.includes(sn) : it.seasons.some(s => SEASON_FOR[t].includes(s))); }
 // Can this piece be worn at warmth t? 'ok', 'layer' (fine if something goes over it), or false.
 function warmthFit(it, t) {
+  if (anyT(t)) return 'ok';
   const [lo, hi] = wr(it);
   if (lo - t >= 2) return false;             // far too warm
   if (t <= hi) return 'ok';
@@ -208,7 +212,7 @@ export function accentScore(acc, outfit, ctx) {
   let lo = 0, hi = 4; for (const p of main) { const [a, b] = dr(p); lo = Math.max(lo, a); hi = Math.min(hi, b); }
   const [al, ah] = dr(acc);
   if (lo <= hi && (ah < lo || al > hi)) { score -= 18; reasons.push(ah < lo ? 'more casual than the outfit' : 'dressier than the outfit'); }
-  if (ctx.occ && acc.occasions?.length && !acc.occasions.includes(ctx.occ)) score -= 10;
+  if (ctx.occ && ctx.occ !== ANY && acc.occasions?.length && !acc.occasions.includes(ctx.occ)) score -= 10;
   if (acc.rating) score += (acc.rating / 2 - 3) * 3;
   if (acc.fav) score += 4;
   const d = ctx.worn?.get(acc.id);
@@ -243,7 +247,7 @@ export function scoreOutfit(pieces, ctx) {
   else {
     const gap = hi < R.range[0] ? R.range[0] - hi : lo > R.range[1] ? lo - R.range[1] : 0;
     dress = Math.max(0, 100 - gap * 30);
-    if (occ) reasons.push(gap ? `${gap > 0 && hi < R.range[0] ? 'more casual' : 'dressier'} than ${occ} usually calls for` : `dressiness fits ${occ}`);
+    if (occ && occ !== ANY) reasons.push(gap ? `${gap > 0 && hi < R.range[0] ? 'more casual' : 'dressier'} than ${occ} usually calls for` : `dressiness fits ${occ}`);
   }
   const tagged = main.filter(p => p.occasions?.length);
   if (occ && tagged.length) dress = Math.min(100, dress + 10 * tagged.filter(p => p.occasions.includes(occ)).length / tagged.length - 4);
@@ -260,7 +264,7 @@ export function scoreOutfit(pieces, ctx) {
   }
   // warmth
   if (t != null) {
-    const outer = pieces.filter(p => ['cardigan', 'jacket', 'coat'].includes(p.category) || (p.category === 'sweater' && pieces.some(q => q.category === 'top' || q.category === 'dress')));
+    const outer = pieces.filter(p => ['cardigan', 'jacket', 'coat'].includes(p.category) || isOverLayer(p));
     if (outer.length && main.some(p => warmthFit(p, t) === 'layer')) reasons.push(`${outer.map(o => o.category).join(' + ')} over lighter pieces for ${WEATHER[t][1].toLowerCase()} weather`);
   }
   const st = styleRules(pieces, ctx.season || '');
@@ -289,15 +293,16 @@ export function dressBase(base, pool, ctx) {
   const has = id => base.some(b => b.id === id);
   const layersNeeded = base.some(b => warmthFit(b, t) === 'layer') || needsOuter(t) || (rain && t >= 2);
   const topIsSweater = base.some(b => b.category === 'sweater');
-  // What can go over the main pieces: cardigans and sweaters over a top or dress (never over a sweater); jackets and coats over anything.
-  const overOK = p => p.category === 'jacket' || p.category === 'coat' || ((p.category === 'cardigan' || p.category === 'sweater') && !topIsSweater);
-  const soft = p => p.category === 'cardigan' || p.category === 'sweater';
+  // What can go over the main pieces: cardigans and pieces tagged "Layering piece (goes over)" over a top or dress
+  // (never over a sweater); jackets and coats over anything. A sweater is a main piece, not a layer.
+  const overOK = p => p.category === 'jacket' || p.category === 'coat' || ((p.category === 'cardigan' || isOverLayer(p)) && !topIsSweater);
+  const soft = p => p.category !== 'jacket' && p.category !== 'coat';
   const layerC = pool.filter(p => overOK(p) && !has(p.id) && (!R.noOuter || soft(p)) && (layersNeeded ? wr(p)[1] >= Math.min(t, 4) - 1 : true));
   let layerOpts = pickBest(layerC.filter(p => t < 4 || !soft(p) || layerC.every(soft)), base, ctx, 6);
   if (rain) layerOpts.sort((a, b) => soft(a) - soft(b));
   if (t >= 4 && !R.noOuter) layerOpts.sort((a, b) => (b.category === 'coat') - (a.category === 'coat'));
   // A cardigan as an optional extra when no layer is needed.
-  const optLayer = !layersNeeded && t >= 1 ? layerOpts.find(p => p.category === 'cardigan') || null : null;
+  const optLayer = !layersNeeded && (t >= 1 || anyT(t)) ? layerOpts.find(soft) || null : null;
   const F = ctx.force || {};
   if (F.layer) layerOpts = [F.layer, ...layerOpts.filter(p => p.id !== F.layer.id)];
   const layer = F.layer || (layersNeeded ? layerOpts[0] || null : null);
@@ -394,11 +399,11 @@ export function rankSaved(outfits, byId, ctx, lastWornOutfit) {
   return outfits.filter(o => !o.rejected).map(o => {
     const base = o.base.map(id => byId.get(id)).filter(Boolean);
     if (!base.length || base.some(p => p.hidden || p.status) || !oneBottom(base)) return null;
-    if (o.occasions?.length && !o.occasions.includes(ctx.occ)) return null;
-    if (o.weather?.length && !o.weather.includes(ctx.t)) return null;
+    if (ctx.occ !== ANY && o.occasions?.length && !o.occasions.includes(ctx.occ)) return null;
+    if (!anyT(ctx.t) && o.weather?.length && !o.weather.includes(ctx.t)) return null;
     if (base.some(p => warmthFit(p, ctx.t) === false)) return null;
     const chosen = ['layer', 'shoes', 'bag'].map(k => byId.get(o.chosen?.[k])).filter(p => p && !p.status).concat((o.chosen?.acc || []).map(id => byId.get(id)).filter(p => p && !p.status));
-    let layer = chosen.find(p => ['cardigan', 'sweater', 'jacket', 'coat'].includes(p.category));
+    let layer = chosen.find(p => !o.base.includes(p.id) && (['cardigan', 'jacket', 'coat'].includes(p.category) || isOverLayer(p)));
     const extra = [];
     if (!layer && (needsOuter(ctx.t) || base.some(p => warmthFit(p, ctx.t) === 'layer'))) {
       const opt = (o.slots?.layer || []).map(id => byId.get(id)).filter(p => p && wr(p)[1] >= ctx.t - 1);
@@ -409,7 +414,7 @@ export function rankSaved(outfits, byId, ctx, lastWornOutfit) {
     let rank = sc.score + (o.rating ? (o.rating / 2 - 3) * 6 : 0);
     const d = lastWornOutfit.get(o.id); if (d != null && d < 7) rank -= 30;
     if (!o.occasions?.length) rank -= 5;
-    if (o.seasons?.length && !(ctx.seasonNow ? o.seasons.includes(ctx.seasonNow) : o.seasons.some(s => SEASON_FOR[ctx.t].includes(s)))) rank -= 20;
+    if (o.seasons?.length && ctx.seasonNow !== ANY && !(anyT(ctx.t) && !ctx.seasonNow) && !(ctx.seasonNow ? o.seasons.includes(ctx.seasonNow) : o.seasons.some(s => SEASON_FOR[ctx.t].includes(s)))) rank -= 20;
     return { o, rank, todayLayer: extra[0]?.id || null, ...sc };
   }).filter(Boolean).sort((a, b) => b.rank - a.rank);
 }

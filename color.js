@@ -67,6 +67,8 @@ export const isNeutral = lab => chroma(lab) < 9;
 
 export function colourName(lab) {
   const [L] = lab, C = chroma(lab), h = hue(lab), b = lab[2];
+  // Washed denim and other cool pale colours are close to grey in numbers but read as blue.
+  if (C >= 2.5 && C < 12 && h >= 200 && h < 300 && L > 35) return L > 78 ? (C < 5 ? 'pale blue-grey' : 'pale blue') : L > 62 ? 'light blue' : L > 48 ? 'denim blue' : 'dark denim';
   if (C < 9) {
     if (L > 92) return 'white';
     if (L > 82) return b > 4 ? 'cream' : 'off-white';
@@ -79,14 +81,15 @@ export function colourName(lab) {
   if (h >= 345 || h < 25) n = L > 68 ? 'pink' : L < 35 ? 'burgundy' : C > 50 ? 'red' : 'rose';
   else if (h < 50) n = L < 32 ? 'burgundy' : (C < 30 && L < 55) ? 'brown' : L > 62 ? (C < 35 ? 'peach' : 'coral') : (h < 45 && C > 58) ? 'red' : L < 52 ? 'rust' : 'terracotta';
   else if (h < 75) n = (L < 45 && C < 45) ? 'brown' : C < 35 ? (L > 72 ? 'tan' : 'camel') : C > 55 ? 'orange' : 'cognac';
-  else if (h < 95) n = C < 25 ? (L > 70 ? 'beige' : 'khaki') : L < 50 ? 'olive' : C > 55 ? (L > 85 ? 'yellow' : 'mustard') : 'gold';
+  else if (h < 95) n = C < 25 ? (L > 86 ? 'cream' : L > 70 ? 'beige' : 'khaki') : L < 50 ? 'olive' : C > 55 ? (L > 85 ? 'yellow' : 'mustard') : 'gold';
   else if (h < 118) n = L < 60 ? 'olive' : C < 25 ? (L > 85 ? 'cream' : 'khaki') : L > 85 ? 'yellow' : 'chartreuse';
-  else if (h < 165) n = L < 38 ? 'forest green' : C < 25 ? 'sage' : 'green';
+  else if (h < 165) n = L < 38 ? 'forest green' : L > 78 ? 'mint' : C < 25 ? 'sage' : 'green';
   else if (h < 215) n = L > 75 ? 'aqua' : L < 25 ? 'deep teal' : 'teal';
-  else if (h < 300) n = (h > 280 && L < 35 && lab[1] > 6) ? 'indigo' : L < 30 ? 'navy' : L > 75 ? (C < 22 ? 'powder blue' : 'sky blue') : C < 22 ? 'slate blue' : 'blue';
+  else if (h < 300) n = (h > 280 && L < 35 && lab[1] > 6) ? 'indigo' : L < 30 ? 'navy' : L > 75 ? (C < 22 ? 'light blue' : 'sky blue') : (C < 22 && L > 60) ? 'light blue' : C < 22 ? (h < 280 && L > 40 ? 'denim blue' : 'slate blue') : 'blue';
   else if (h < 312 && L < 30) n = 'navy';
   else n = L > 70 ? (C < 30 ? 'lavender' : 'orchid') : L < 35 ? 'plum' : (h > 328 && C > 50) ? 'magenta' : C < 25 ? 'mauve' : 'purple';
   const basic = ['pink', 'red', 'green', 'teal', 'blue', 'purple', 'orange', 'yellow', 'brown'];
+  if (L > 78 && basic.includes(n)) return 'light ' + n;
   if (C < 20 && basic.includes(n)) return 'muted ' + n;
   if (C > 62 && L > 35 && !['magenta', 'mustard', 'red', 'orange', 'rust'].includes(n)) return 'bright ' + n;
   if (L > 78 && basic.includes(n)) return 'light ' + n;

@@ -17,7 +17,7 @@ export function pairs(a, b) {
 export function analyseCloset(items, ctx) {
   const live = items.filter(i => !i.hidden && i.category);
   const by = c => live.filter(i => c.includes(i.category));
-  const tops = by(TOP), bottoms = by(BOTTOM), dresses = by(['dress']), layers = by(['jacket', 'coat', 'sweater', 'cardigan']), shoes = by(['shoes']), coats = by(['coat']);
+  const tops = by(TOP), bottoms = by(BOTTOM), dresses = by(['dress']), layers = [...by(['jacket', 'coat', 'cardigan']), ...live.filter(i => !['jacket', 'coat', 'cardigan'].includes(i.category) && (i.extras || []).some(e => e.startsWith('Layering piece')))], shoes = by(['shoes']), coats = by(['coat']);
   const gaps = [];
   // Balance
   if (tops.length && bottoms.length) {
@@ -28,7 +28,7 @@ export function analyseCloset(items, ctx) {
   else if (!tops.length && bottoms.length) gaps.push({ kind: 'balance', text: 'No tops yet.', need: 'top' });
   if (!shoes.length) gaps.push({ kind: 'shoes', text: 'No shoes added yet.', need: 'shoes' });
   else if (shoes.length < 3) gaps.push({ kind: 'shoes', text: `Only ${shoes.length} pair${shoes.length > 1 ? 's' : ''} of shoes.` });
-  if (!layers.length) gaps.push({ kind: 'layers', text: 'No cardigans, sweaters, jackets or coats yet.', need: 'jacket' });
+  if (!layers.length) gaps.push({ kind: 'layers', text: 'No cardigans, jackets or coats yet.', need: 'jacket' });
   if (!coats.length) gaps.push({ kind: 'warmth', text: 'No coat for cold days.', need: 'coat' });
   // Warmth coverage: how many dress or top+bottom bases work at each weather level
   const warmth = [0, 1, 2, 3, 4].map(t => {

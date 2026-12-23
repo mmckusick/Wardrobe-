@@ -2,7 +2,7 @@
 //  - U2-Net-p (4.6 MB): finds the main object in a photo and makes a cutout mask.
 //  - MobileNetV2 (14 MB): a general image classifier (1000 everyday object classes). Its clothing-related
 //    classes are mapped to the app's item types to make a first guess.
-import { rgbToLab, mainColours } from './color.js';
+import { rgbToLab, mainColours, labToHex, deltaE00 } from './color.js';
 
 let ortP = null, segP = null, clsP = null;
 const base = new URL('./', import.meta.url).href;
@@ -92,10 +92,85 @@ export function trimmed(cut, mask, max = 800, pad = 0.04) {
 export function coloursFromCutout(img, mask) {
   const W = img.width, H = img.height;
   const d = img.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
-  const idx = []; for (let p = 0; p < W * H; p++) if (mask[p] > 0.85) idx.push(p);
-  const step = Math.max(1, Math.floor(idx.length / 6000));
+  // Stay away from the edges, where background and halo creep in.
+  const r = Math.max(2, Math.round(Math.min(W, H) * 0.015)), inside = p => mask[p] > 0.85;
+  const idx = [];
+  for (let y = r; y < H - r; y++) for (let x = r; x < W - r; x++) { const p = y * W + x; if (inside(p) && inside(p - r) && inside(p + r) && inside(p - r * W) && inside(p + r * W)) idx.push(p); }
+  if (idx.length < 200) for (let p = 0; p < W * H; p++) if (mask[p] > 0.85) idx.push(p);
+  const step = Math.max(1, Math.floor(idx.length / 8000));
   const pts = []; for (let i = 0; i < idx.length; i += step) { const p = idx[i] * 4; pts.push(...rgbToLab(d[p], d[p + 1], d[p + 2])); }
-  return mainColours(new Float32Array(pts));
+  return fabricColours(new Float32Array(pts));
+}
+// Fabric colours: folds and shadow make one colour look like many darker, greyer ones.
+// Cluster mostly on hue (lightness counts less), then describe each cluster by its well-lit part.
+export function fabricColours(pts) {
+  const n = pts.length / 3; if (!n) return [];
+  const f = new Float32Array(n * 3); for (let i = 0; i < n; i++) { f[i * 3] = pts[i * 3] * 0.45; f[i * 3 + 1] = pts[i * 3 + 1]; f[i * 3 + 2] = pts[i * 3 + 2]; }
+  const assign = kmeansAssign(f, 6, 14);
+  const groups = [];
+  for (let c = 0; c < assign.k; c++) {
+    const mem = []; for (let i = 0; i < n; i++) if (assign.lab[i] === c) mem.push(i);
+    if (mem.length < n * 0.03) continue;
+    const Ls = mem.map(i => pts[i * 3]).sort((a, b) => a - b), q = t => Ls[Math.min(Ls.length - 1, Math.floor(t * Ls.length))];
+    // Lightness from the well-lit part; hue and colourfulness from the mid-tones, since
+    // highlights wash out and shadows grey out (pale denim loses its blue in both).
+    const lo = q(0.7), hi = q(0.97), mlo = q(0.3), mhi = q(0.85); let sL = 0, m = 0, sa = 0, sb = 0, k = 0;
+    for (const i of mem) { const L = pts[i * 3]; if (L >= lo && L <= hi) { sL += L; m++; } if (L >= mlo && L <= mhi) { sa += pts[i * 3 + 1]; sb += pts[i * 3 + 2]; k++; } }
+    if (!m || !k) continue;
+    groups.push({ lab: [sL / m, sa / k, sb / k], share: mem.length / n });
+  }
+  // Merge shades of the same colour.
+  const C = l => Math.hypot(l[1], l[2]), Hh = l => (Math.atan2(l[2], l[1]) * 180 / Math.PI + 360) % 360;
+  const sameColour = (A, B) => { if (deltaE00(A, B) < 9) return true; const ca = C(A), cb = C(B); if (ca < 8 && cb < 8) return Math.abs(A[0] - B[0]) < 24;
+    if (ca < 8 || cb < 8) return false; let dh = Math.abs(Hh(A) - Hh(B)); dh = Math.min(dh, 360 - dh); return dh < 16 && Math.max(ca, cb) / Math.min(ca, cb) < 1.6 && Math.abs(A[0] - B[0]) < 22; };
+  groups.sort((a, b) => b.share - a.share);
+  const out = [];
+  for (const g of groups) { const m = out.find(o => sameColour(o.lab, g.lab)); if (m) { if (g.lab[0] > m.lab[0] && g.share > m.share * 0.5) m.lab = m.lab.map((v, i) => (v * m.share + g.lab[i] * g.share) / (m.share + g.share)); m.share += g.share; } else out.push({ ...g }); }
+  out.sort((a, b) => b.share - a.share);
+  const kept = out.filter(o => o.share >= 0.07).slice(0, 3), tot = kept.reduce((s, o) => s + o.share, 0) || 1;
+  return kept.map(o => ({ hex: labToHex(o.lab), share: Math.round(o.share / tot * 100) / 100 }));
+}
+function kmeansAssign(f, k, iters) {
+  const n = f.length / 3; k = Math.min(k, n);
+  const cent = [], d2 = new Float32Array(n).fill(Infinity); let idx = Math.floor(n / 2);
+  for (let c = 0; c < k; c++) {
+    cent.push([f[idx * 3], f[idx * 3 + 1], f[idx * 3 + 2]]); let sum = 0;
+    for (let i = 0; i < n; i++) { const dd = (f[i * 3] - cent[c][0]) ** 2 + (f[i * 3 + 1] - cent[c][1]) ** 2 + (f[i * 3 + 2] - cent[c][2]) ** 2; if (dd < d2[i]) d2[i] = dd; sum += d2[i]; }
+    let t = sum * ((c * 0.618 + 0.37) % 1); idx = 0; for (let i = 0; i < n; i++) { t -= d2[i]; if (t <= 0) { idx = i; break; } }
+  }
+  const lab = new Int32Array(n);
+  for (let it = 0; it < iters; it++) {
+    for (let i = 0; i < n; i++) { let best = 0, bd = Infinity; for (let c = 0; c < k; c++) { const dd = (f[i * 3] - cent[c][0]) ** 2 + (f[i * 3 + 1] - cent[c][1]) ** 2 + (f[i * 3 + 2] - cent[c][2]) ** 2; if (dd < bd) { bd = dd; best = c; } } lab[i] = best; }
+    const s = cent.map(() => [0, 0, 0, 0]); for (let i = 0; i < n; i++) { const S = s[lab[i]]; S[0] += f[i * 3]; S[1] += f[i * 3 + 1]; S[2] += f[i * 3 + 2]; S[3]++; }
+    s.forEach((S, c) => { if (S[3]) cent[c] = [S[0] / S[3], S[1] / S[3], S[2] / S[3]]; });
+  }
+  return { lab, k };
+}
+
+// Lighting correction: indoor lamps make whites grey or yellow and everything darker.
+// Uses the brightest part of the background (usually a wall, sheet or door) as white.
+// Returns per-channel gains, or null when nothing looks like a usable white.
+export function autoGains(img, mask) {
+  const W = img.width, H = img.height, d = img.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+  const ys = [], step = Math.max(1, Math.floor(W * H / 60000));
+  for (let p = 0; p < W * H; p += step) if (!mask || mask[p] < 0.2) ys.push([0.3 * d[p * 4] + 0.59 * d[p * 4 + 1] + 0.11 * d[p * 4 + 2], p]);
+  if (ys.length < 300) return null;
+  ys.sort((a, b) => b[0] - a[0]);
+  const top = ys.slice(Math.floor(ys.length * 0.005), Math.max(20, Math.floor(ys.length * 0.04)));
+  const ref = [0, 0, 0]; for (const [, p] of top) for (let k = 0; k < 3; k++) ref[k] += d[p * 4 + k]; ref.forEach((v, k) => ref[k] = v / top.length);
+  const lab = rgbToLab(...ref.map(Math.round)), C = Math.hypot(lab[1], lab[2]);
+  if (lab[0] < 35 || C > 30) return null;                  // too dark or too colourful to be a white
+  const target = 238, g = ref.map(v => target / Math.max(v, 1));
+  const gm = (g[0] + g[1] + g[2]) / 3; if (gm > 1.7) g.forEach((v, k) => g[k] = v * 1.7 / gm); // don't over-brighten a dim grey
+  const lo = Math.min(...g), hi = Math.max(...g); if (hi / lo > 1.5) return null; // a strongly tinted background, not a white
+  if (Math.abs(g[0] - 1) < 0.05 && Math.abs(g[1] - 1) < 0.05 && Math.abs(g[2] - 1) < 0.05) return null;
+  return g;
+}
+export function applyGains(img, g) {
+  const c = canvas(img.width, img.height), x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0);
+  const id = x.getImageData(0, 0, c.width, c.height), p = id.data;
+  for (let i = 0; i < p.length; i += 4) { p[i] = Math.min(255, p[i] * g[0]); p[i + 1] = Math.min(255, p[i + 1] * g[1]); p[i + 2] = Math.min(255, p[i + 2] * g[2]); }
+  x.putImageData(id, 0, 0); return c;
 }
 
 // ImageNet classes (MobileNetV2) -> item types. Index: type.
