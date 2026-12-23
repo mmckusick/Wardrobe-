@@ -241,3 +241,13 @@ input[type=range]{accent-color:var(--acc)}
 .lcarw{position:relative}
 .larr{position:absolute;top:44%;z-index:2;width:34px;height:34px;border-radius:50%;border:0;background:var(--card);box-shadow:var(--shadow);color:var(--acc);font-size:22px;line-height:1;padding:0;transform:translateY(-50%)}
 .larr.l{left:-6px}.larr.r{right:-6px}
+.herobig{background:var(--tilebg);border-radius:var(--r);padding:8px;margin-bottom:8px;box-shadow:var(--shadow)}.herobig .collage{min-height:220px}.herobig .lpic{height:260px}.herobig .lbase .collage{height:260px}
+.parthumb{width:52px;height:68px;object-fit:cover;border-radius:10px;flex:none}
+.card.idea .lpic{height:130px}.card.idea .lbase .collage{height:130px}.card.idea{margin:8px 0}
+/* v40 look cards */
+.lcard{position:relative}
+.lmore{position:absolute;top:8px;right:8px;z-index:2;width:30px;height:30px;border-radius:50%;border:0;background:var(--card);box-shadow:var(--shadow);color:var(--ink);font-size:16px;padding:0}
+.ltags{display:flex;gap:4px;flex-wrap:wrap}.lworn{color:var(--mute)}
+.lrow{gap:4px;flex-wrap:nowrap}.lrate{width:76px;flex:none;font-size:12px;padding:4px;border-radius:10px}
+.bestlook{display:flex;align-items:center;gap:8px;background:var(--soft);border-radius:14px;padding:8px 10px;margin:8px 0}
+.hintline{background:var(--soft);border-radius:12px;padding:8px 10px;margin-top:8px}
