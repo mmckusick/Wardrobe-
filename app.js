@@ -507,7 +507,18 @@ async function collage(ids, photoKey) {
   const th = await Promise.all(ps.map(p => imgURL(p.id + '_thumb')));
   const photo = photoKey ? await imgURL(photoKey) : '';
   if (photo) return `<div class="collage"><img class="cover" src="${photo}" alt="Photo of you in this outfit"></div>`;
-  return `<div class="collage"><div class="pcs">${ps.map((p, i) => `<img src="${th[i]}" alt="${esc(CATNAME[p.realCat || p.category])}">`).join('')}</div></div>`;
+  // Fewer pieces, bigger pictures. Main pieces get the most room; shoes, bags and jewellery stack beside them.
+  const MAIN = new Set(['coat', 'jacket', 'cardigan', 'sweater', 'top', 'dress', 'pants', 'skirt']);
+  const mains = ps.filter(p => MAIN.has(p.category)), extras = ps.filter(p => !MAIN.has(p.category));
+  const img = (p, style = '') => `<img src="${th[ps.indexOf(p)]}" alt="${esc(CATNAME[p.realCat || p.category])}"${style ? ` style="${style}"` : ''}>`;
+  if (!extras.length && mains.length >= 2 && mains.length <= 3) return `<div class="collage cg"><div class="pcs st"><div class="stm">${mains.map(p => img(p)).join('')}</div></div></div>`;
+  if (!extras.length || !mains.length || mains.length > 3) {
+    const n = ps.length, cols = n <= 1 ? 1 : n <= 4 ? 2 : n <= 9 ? 3 : 4, rows = Math.max(1, Math.ceil(n / cols));
+    return `<div class="collage cg"><div class="pcs g" style="grid-template-columns:repeat(${cols},minmax(0,1fr));grid-template-rows:repeat(${rows},minmax(0,1fr))">${ps.map((p, i) => img(p, n === 3 && i === 0 ? 'grid-row:span 2' : '')).join('')}</div></div>`;
+  }
+  // Outfit order: main pieces stacked top to bottom on the left, extras in a narrow column (two if many) on the right.
+  const ec = extras.length > 4 ? 2 : 1, cols = Array.from({ length: ec }, (_, c) => extras.filter((_, i) => i % ec === c));
+  return `<div class="collage cg"><div class="pcs st"><div class="stm">${mains.map(p => img(p)).join('')}</div>${cols.map(col => `<div class="ste">${col.map(p => img(p)).join('')}</div>`).join('')}</div></div>`;
 }
 const partsHTML = r => `<div class="parts">${[['Harmony', r.parts.harmony], ['Palette', r.parts.palette], ['Contrast', r.parts.contrast], ['Styling', r.parts.style]].filter(([, v]) => v != null).map(([n, v]) => `<span><b class="${klass(v)}">${v}</b> ${n}</span>`).join('')}</div>`;
 
@@ -721,7 +732,9 @@ async function makeLook(base, chosen, extra = {}) {
 async function lookPic(o, extra = null) {
   const cov = coverOf(o); if (cov && !extra) return `<div class="lpic"><img class="lph" src="${await imgURL(cov)}" alt=""></div>`;
   const ex = extra || extrasOf(o);
-  return `<div class="lpic"><div class="lbase">${await collage(o.base)}</div><div class="ladds">${(await Promise.all(ex.map(async id => `<span><b>+</b><img src="${await imgURL(id + '_thumb')}" alt=""></span>`))).join('')}</div></div>`;
+  // Left: the base outfit's own photo when it has one, otherwise its main pieces.
+  const par = o.parent ? S.outfits.find(b => b.id === o.parent) : o, bc = par && coverOf(par);
+  return `<div class="lpic"><div class="lbase">${bc ? `<img class="lbph" src="${await imgURL(bc)}" alt="Base outfit">` : await collage(o.base)}</div><div class="ladds">${(await Promise.all(ex.map(async id => `<span><b>+</b><img src="${await imgURL(id + '_thumb')}" alt=""></span>`))).join('')}</div></div>`;
 }
 // Carousel of a base outfit's styled looks, with a card at the end for a new one.
 // How often and how recently a saved outfit or look was worn.
@@ -832,6 +845,7 @@ async function renderOutfit() {
   const __h = `
     ${coverOf(o) ? `<div class="coverbig"><img src="${await imgURL(coverOf(o))}" alt="Outfit picture"></div>` : o.base.length && !od.isNew ? `<div class="herobig">${o.parent ? await lookPic(o) : await collage(o.base)}</div>` : ''}
     <div class="row" style="margin:4px 0 8px"><button class="btn pri grow" id="tryOn">Try on and swap</button><button class="btn" id="shareO">Share picture</button></div>
+    ${!o.parent && !OF.oneTop(o.base.map(id => byId().get(id)).filter(Boolean)) ? `<div class="card nudge"><div class="grow"><b>Two tops in the main pieces</b><p class="small">A sweater counts as a top unless it's tagged "Layering piece (goes over)". Tap Edit under Main pieces and keep one, or tag the one that goes over. Until then this outfit won't be suggested on Today.</p></div></div>` : ''}
     ${parent ? `<div class="card nudge">${coverOf(parent) ? `<img class="parthumb" src="${await imgURL(coverOf(parent))}" alt="Base outfit photo">` : ''}<div class="grow"><b>Styled look</b><p class="small">of ${esc(outfitName(parent))}. Main pieces come from that outfit; this look keeps its own extras, photos and rating.</p></div><button class="btn sm" id="openParent">Open outfit</button></div>` : ''}
     ${!o.parent && !od.isNew ? `<div class="tagrow"><label>Styled looks <span class="small">· this outfit with shoes, layers, jewellery</span></label>${await looksCarousel(o)}</div>` : ''}
     <div class="tagrow"><label>Photos of you in it${!o.parent && !od.isNew ? ' <span class="small">· with extras picked below, the photo goes on a new styled look</span>' : ''}</label><div class="slot">${(await Promise.all(o.photos.map(async (p, i) => `<div class="mephoto"><button class="phbtn" data-pv="${i}"><img src="${await imgURL(p.key)}" alt="Photo ${i + 1}">${p.analysis ? (p.analysis.error ? '<span class="phtag">No body found</span>' : p.analysis.face?.score != null ? `<span class="phtag"><i class="dot" style="background:${esc(p.analysis.face.hex)}"></i> face ${p.analysis.face.score}</span>` : '<span class="phtag">Analysed</span>') : '<span class="phtag">Analysing…</span>'}</button><select class="prsel" data-prs="${i}" aria-label="Rate this photo"><option value="">Rate /10</option>${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<option value="${n}" ${p.rating === n ? 'selected' : ''}>${n}/10</option>`).join('')}</select><button class="btn sm ghost" data-prot="${i}" aria-label="Rotate photo">↻</button><button class="btn sm" data-pcrop="${i}">${(o.cover || 0) === i && o.coverKey ? 'Re-crop picture' : o.photos.length > 1 && (o.cover || 0) !== i ? 'Use as picture' : 'Crop picture'}</button><button class="btn sm" data-pfind="${i}">Find pieces</button><button class="btn sm ghost danger" data-pdel="${i}">Remove</button></div>`))).join('')}<button class="sthumb add tall" id="addPh">+ Photo of me</button></div>
@@ -1079,7 +1093,9 @@ async function renderPick() {
     <div class="row" style="margin-top:12px"><button class="btn sm" id="pkNew">+ Add a new item now</button>${list.length && o.photos?.length ? '<button class="btn sm" id="pkFind2">Find in my outfit photo</button>' : ''}</div>${''}
     <div class="foot"><button class="btn" id="pkc">Cancel</button><button class="btn pri" id="pkd">Done (${pk.sel.size})</button></div>`;
   view.querySelectorAll('[data-pf]').forEach(b => b.onclick = () => { pk.filter = b.dataset.pf; renderPick(); });
-  view.querySelectorAll('[data-pid]').forEach(b => b.onclick = () => { const id = b.dataset.pid; if (pk.sel.has(id)) pk.sel.delete(id); else { const isB = OF.BOTTOMS.has(roleOf(S.items.find(i => i.id === id)?.category)); if (isB && (pk.k === 'base' || pk.k === 'all')) for (const x of [...pk.sel]) if (OF.BOTTOMS.has(roleOf(S.items.find(i => i.id === x)?.category))) { pk.sel.delete(x); toast('One bottom per outfit, so the other one was swapped out'); } pk.sel.add(id); } const y = scrollY; renderPick().then(() => scrollTo(0, y)); });
+  view.querySelectorAll('[data-pid]').forEach(b => b.onclick = () => { const id = b.dataset.pid; if (pk.sel.has(id)) pk.sel.delete(id); else { const isB = OF.BOTTOMS.has(roleOf(S.items.find(i => i.id === id)?.category)); if (isB && (pk.k === 'base' || pk.k === 'all')) for (const x of [...pk.sel]) if (OF.BOTTOMS.has(roleOf(S.items.find(i => i.id === x)?.category))) { pk.sel.delete(x); toast('One bottom per outfit, so the other one was swapped out'); }
+      const asTop = it => it && OF.TOPS.has(roleOf(it.category)) && !OF.isOverLayer({ ...it, category: roleOf(it.category) });
+      if (asTop(S.items.find(i => i.id === id)) && pk.k === 'base') for (const x of [...pk.sel]) if (asTop(S.items.find(i => i.id === x))) { pk.sel.delete(x); toast('One top or sweater per outfit, so the other one was swapped out'); } pk.sel.add(id); } const y = scrollY; renderPick().then(() => scrollTo(0, y)); });
   $('#pkc').onclick = () => history.back();
   const findIn = () => { const od = S.od; history.back(); setTimeout(() => startFromPhoto(null, od, 0), 150); };
   $('#pkFind') && ($('#pkFind').onclick = findIn); $('#pkFind2') && ($('#pkFind2').onclick = findIn);
@@ -1311,6 +1327,7 @@ async function renderFromPhoto() {
     const o = fp.o, M = byId(), ids = [...new Set(fp.cards.flatMap(c => [...c.sel]))];
     const newBase = ids.filter(id => BASE_CATS.includes(M.get(id)?.category));
     o.base = [...new Set([...(fp.existing ? o.base : []), ...newBase])];
+    { const ts = o.base.filter(id => { const p = M.get(id); return p && OF.TOPS.has(p.category) && !OF.isOverLayer(p); }); if (ts.length > 1) { const keepT = newBase.filter(id => ts.includes(id)).pop() || ts.pop(); o.base = o.base.filter(id => !ts.includes(id) || id === keepT); toast('One top or sweater per outfit, so only one was kept'); } }
     { const bs = o.base.filter(id => OF.BOTTOMS.has(M.get(id)?.category)); if (bs.length > 1) { const keepB = newBase.filter(id => bs.includes(id)).pop() || bs.pop(); o.base = o.base.filter(id => !bs.includes(id) || id === keepB); toast('One bottom per outfit, so only one was kept'); } }
     for (const [k, , cs] of SLOTS) { const got = ids.filter(id => cs.includes(M.get(id)?.category) && !o.base.includes(id)); o.slots[k] = [...new Set([...(fp.existing ? o.slots[k] : []), ...got])]; if (got.length) { if (k === 'acc') o.chosen.acc = [...new Set([...(o.chosen.acc || []), ...got])]; else o.chosen[k] = got[0]; } }
     if (!o.base.length) { toast('Pick at least one main piece (top and bottom, or a dress)'); return; }
@@ -1970,7 +1987,7 @@ async function renderMe() {
     <div class="card"><details class="tip"><summary>ⓘ How this works</summary><p class="small">Everything lives only on this phone. Save a backup file now and then (photos included), and keep it somewhere safe. Restoring replaces what's here.</p></details>
       ${inFrame ? `<p class="small" style="color:var(--mixed)">This test preview can't save files. Backup and restore work in the installed version.</p>` : ''}
       <div class="row"><button class="btn" id="bkSave">Save backup file</button><button class="btn" id="bkLoad">Restore from file</button></div>
-      <p class="small" id="storeInfo"></p><p class="small">App version 40</p></div>
+      <p class="small" id="storeInfo"></p><p class="small">App version 43</p></div>
     <h2>Item colours</h2>
     <div class="card"><p class="small">Re-read the colours of every item with the newer colour reading and lighting correction. Colours you picked yourself with the dropper are kept.</p><button class="btn" id="rereadAll">Re-read all item colours</button><p class="small" id="rereadInfo"></p></div>
 

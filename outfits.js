@@ -278,6 +278,9 @@ export function scoreOutfit(pieces, ctx) {
 // ---- generating new combinations ----
 export const BOTTOMS = new Set(['pants', 'skirt']);
 export const oneBottom = ps => ps.filter(p => p && BOTTOMS.has(p.category)).length <= 1;
+// One top per outfit: a sweater is a main piece like any top. Only cardigans and pieces tagged as layering go over.
+export const TOPS = new Set(['top', 'sweater']);
+export const oneTop = ps => ps.filter(p => p && TOPS.has(p.category) && !isOverLayer(p)).length <= 1;
 export const sig = ids => [...ids].sort().join('+');
 export const outfitSig = o => sig(o.base);
 
@@ -398,7 +401,7 @@ export function rankSaved(outfits, byId, ctx, lastWornOutfit) {
   const R = rule(ctx.occ);
   return outfits.filter(o => !o.rejected).map(o => {
     const base = o.base.map(id => byId.get(id)).filter(Boolean);
-    if (!base.length || base.some(p => p.hidden || p.status) || !oneBottom(base)) return null;
+    if (!base.length || base.some(p => p.hidden || p.status) || !oneBottom(base) || !oneTop(base)) return null;
     if (ctx.occ !== ANY && o.occasions?.length && !o.occasions.includes(ctx.occ)) return null;
     if (!anyT(ctx.t) && o.weather?.length && !o.weather.includes(ctx.t)) return null;
     if (base.some(p => warmthFit(p, ctx.t) === false)) return null;
