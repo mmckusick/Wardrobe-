@@ -160,8 +160,8 @@ export function autoGains(img, mask) {
   const ref = [0, 0, 0]; for (const [, p] of top) for (let k = 0; k < 3; k++) ref[k] += d[p * 4 + k]; ref.forEach((v, k) => ref[k] = v / top.length);
   const lab = rgbToLab(...ref.map(Math.round)), C = Math.hypot(lab[1], lab[2]);
   if (lab[0] < 35 || C > 30) return null;                  // too dark or too colourful to be a white
-  const target = 238, g = ref.map(v => target / Math.max(v, 1));
-  const gm = (g[0] + g[1] + g[2]) / 3; if (gm > 1.7) g.forEach((v, k) => g[k] = v * 1.7 / gm); // don't over-brighten a dim grey
+  const target = 228, g = ref.map(v => target / Math.max(v, 1));
+  const gm = (g[0] + g[1] + g[2]) / 3; if (gm > 1.35) g.forEach((v, k) => g[k] = v * 1.35 / gm); // don't over-brighten a dim grey
   const lo = Math.min(...g), hi = Math.max(...g); if (hi / lo > 1.5) return null; // a strongly tinted background, not a white
   if (Math.abs(g[0] - 1) < 0.05 && Math.abs(g[1] - 1) < 0.05 && Math.abs(g[2] - 1) < 0.05) return null;
   return g;
@@ -514,4 +514,16 @@ export function detectPose(img) {
     return { lm: r.poseLandmarks.map(l => ({ x: l.x, y: l.y, v: l.visibility ?? 1 })), mask };
   };
   const job = poseBusy.then(run, run); poseBusy = job.catch(() => {}); return job;
+}
+
+// Colour adjustments: per-channel gains (brightness, warmth, tint) and saturation around each pixel's grey.
+export function applyAdjust(img, g, sat = 1) {
+  const c = canvas(img.width, img.height), x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0);
+  const id = x.getImageData(0, 0, c.width, c.height), p = id.data;
+  for (let i = 0; i < p.length; i += 4) {
+    let r = p[i] * g[0], gg = p[i + 1] * g[1], b = p[i + 2] * g[2];
+    if (sat !== 1) { const y = 0.3 * r + 0.59 * gg + 0.11 * b; r = y + (r - y) * sat; gg = y + (gg - y) * sat; b = y + (b - y) * sat; }
+    p[i] = r < 0 ? 0 : r > 255 ? 255 : r; p[i + 1] = gg < 0 ? 0 : gg > 255 ? 255 : gg; p[i + 2] = b < 0 ? 0 : b > 255 ? 255 : b;
+  }
+  x.putImageData(id, 0, 0); return c;
 }

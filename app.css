@@ -294,3 +294,10 @@ details.fold[open]>summary .ctxchg{transform:rotate(180deg)}
 .ckimg canvas{max-height:46vh;object-fit:contain}
 .chip.sug{outline:2px dashed var(--acc);outline-offset:2px}
 .suggnote{font-size:13px;background:var(--soft);border-radius:10px;padding:8px 10px;margin:8px 0}
+
+.adjcard{margin:8px 0}
+.adjrow{margin:8px 0 2px}
+.adjrow label{font-size:13px;font-weight:600}
+.adjs{display:flex;align-items:center;gap:8px}
+.adjs input{flex:1}
+.adjs .small{min-width:52px;text-align:center}
