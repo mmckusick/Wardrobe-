@@ -141,23 +141,15 @@ export function harmony(pieces, own = []) {
 
 // ---- styling rules (fixed guidelines, no AI) ----
 // Proportion, volume, pattern and season-depth checks. Each rule says why it fired.
-export function styleRules(pieces, season = '') {
-  const notes = []; let score = 100;
+export function styleRules(pieces, season = '', body = null, rules = {}) {
+  const notes = []; let score = 82;
+  const B = body || {};
   const top = pieces.find(p => p.category === 'top') || pieces.find(p => p.category === 'sweater');
   const bottom = pieces.find(p => p.category === 'pants' || p.category === 'skirt');
   const fit = p => p?.fit || [];
   const tucked = top && fit(top).some(f => f === 'Tucked in' || f === 'Half-tucked');
-  if (top && bottom) {
-    const longBottom = ['Full length', 'Ankle', 'Maxi', 'Midi'].includes(bottom.length);
-    if (['Hip', 'Long'].includes(top.length) && !tucked && longBottom) { score -= 10; notes.push('top and bottom split near the middle; a tuck or half-tuck gives a 1/3 – 2/3 line'); }
-    if ((tucked || ['Cropped', 'Waist'].includes(top.length)) && bottom.rise === 'High') { score += 4; notes.push('high waistline lengthens your leg line'); }
-    if (top.length === 'Cropped' && bottom.rise === 'Low') { score -= 8; notes.push('cropped top with low rise leaves a gap at the waist'); }
-    const loose = x => fit(x).some(f => ['Oversized', 'Relaxed', 'Flowy'].includes(f));
-    if (loose(top) && loose(bottom) && !tucked) { score -= 8; notes.push('volume on top and bottom; one fitted piece gives shape'); }
-    else if (fit(top).includes('Oversized') && fit(bottom).includes('Fitted')) notes.push('loose top over a fitted bottom keeps balance');
-  }
-  const patterned = pieces.filter(p => p.pattern && !['Solid', 'Texture'].includes(p.pattern) && !['shoes', 'bag', 'accessory'].includes(p.category));
-  if (patterned.length >= 2) { score -= 8; notes.push('two patterns; keep one of them quieter'); }
+  const minus = [];
+  { const g = generalRules(pieces, rules); score += g.delta; notes.push(...g.notes); minus.push(...g.minus); }
   const near = pieces.filter(p => ['top', 'sweater', 'cardigan', 'dress', 'jacket', 'coat'].includes(p.category) && p.colours?.length);
   const Ls = near.map(p => hexToLab(p.colours[0].hex)[0]), Cs = near.map(p => chroma(hexToLab(p.colours[0].hex)));
   const sea = season.toLowerCase();
@@ -167,7 +159,139 @@ export function styleRules(pieces, season = '') {
     if (sea.includes('soft') && Cs.some(c => c > 60)) { score -= 6; notes.push('a very bright colour near your face; Soft palettes favour muted ones'); }
     if (sea.includes('bright') && Cs.every(c => c < 20)) { score -= 6; notes.push('only muted colours near your face; Bright palettes favour clear ones'); }
   }
-  return { score: Math.max(0, Math.min(100, score)), notes };
+  const bd = bodyRules(pieces, B); score += bd.delta; notes.push(...bd.notes); minus.push(...bd.minus);
+  for (const n of notes) if (/^only |a very bright/.test(n)) minus.push(n);
+  return { score: Math.max(0, Math.min(100, Math.round(score))), notes, minus };
+}
+
+// ---- General pairing and fit rules, for anyone. Each can be set to always, sometimes (half weight) or off.
+export const STYLE_RULES = [
+  ['balance', 'Balance volume', 'Loose on one half, closer on the other.'],
+  ['split', 'Avoid the 50/50 split', 'A tuck or shorter top puts the line near one-third / two-thirds.'],
+  ['wideTop', 'Wide legs want a short or tucked top', 'Show the waist above wide or flared pants.'],
+  ['longLayer', 'Long layers over slim shapes', 'Long cardigans and dusters over slim bottoms, not wide legs.'],
+  ['cropLayer', 'Cropped layers with high waists and midis', 'A layer that ends at the waist sits on high rises, midis and dresses.'],
+  ['midi', 'Midi skirts like a defined waist', 'Tucked or fitted top with a midi.'],
+  ['hem', 'Hems at narrow points', 'Knee or ankle hems; mid-calf hems hit the widest part of the calf.'],
+  ['column', 'Colour column plus open layer', 'Top and bottom in one colour family under an open layer.'],
+  ['shoeWeight', 'Match shoe weight to the leg', 'Chunky shoes with wide legs, slimmer shoes with slim legs.'],
+  ['statement', 'One statement piece', 'One bold pattern; keep the rest quieter.'],
+  ['belt', 'Belt the long, loose pieces', 'A belt gives shape to long cardigans and loose tops or dresses.'],
+  ['necklace', 'Neckline and necklace together', 'Pendant with a V, longer chain with a crew, short or none with a high neck.'],
+];
+export const RULE_DEFAULTS = { shoeWeight: 'soft', statement: 'soft', belt: 'soft', necklace: 'soft' };
+const WIDE = ['Wide / flared', 'Relaxed', 'Oversized', 'Flowy'], SLIM = ['Slim', 'Fitted'];
+function generalRules(pieces, rules = {}) {
+  let d = 0; const notes = [], minus = [];
+  const w = k => { const v = rules[k] || RULE_DEFAULTS[k] || 'on'; return v === 'off' ? 0 : v === 'soft' ? 0.5 : 1; };
+  const add = (k, v, why) => { const m = w(k); if (!m) return; d += v * m; if (why) { notes.push(why); if (v < 0) minus.push(why); } };
+  const fit = p => p?.fit || [], has = (p, l) => fit(p).some(f => l.includes(f));
+  const top = pieces.find(p => p.category === 'top') || pieces.find(p => p.category === 'sweater');
+  const bottom = pieces.find(p => p.category === 'pants' || p.category === 'skirt'), dress = pieces.find(p => p.category === 'dress');
+  const layer = pieces.find(p => ['cardigan', 'jacket', 'coat'].includes(p.category) || (p !== top && isOverLayer(p)));
+  const shoes = pieces.find(p => p.category === 'shoes');
+  const tucked = top && has(top, ['Tucked in', 'Half-tucked']), belted = pieces.some(p => fit(p).includes('Belted'));
+  const loose = p => has(p, ['Oversized', 'Relaxed', 'Flowy']), wide = p => p && has(p, WIDE), slim = p => p && has(p, SLIM) && !has(p, ['Wide / flared']);
+  const shortTop = top && (tucked || ['Cropped', 'Waist'].includes(top.length));
+  const longTop = top && ['Hip', 'Long'].includes(top.length) && !tucked;
+  const lenOf = bottom?.length || dress?.length;
+  if (top && bottom) {
+    if (loose(top) && wide(bottom) && !tucked && !belted) add('balance', -8, 'volume on both halves; one closer piece gives shape');
+    else if (loose(top) && slim(bottom)) add('balance', 5, 'loose top over a slim bottom keeps balance');
+    else if ((has(top, ['Fitted']) || tucked) && wide(bottom)) add('balance', 5, 'closer top over a fuller bottom keeps balance');
+    if (longTop && ['Full length', 'Ankle', 'Maxi', 'Midi'].includes(bottom.length)) add('split', -8, 'top and bottom split near the middle; a tuck or half-tuck gives a 1/3 – 2/3 line');
+    else if (shortTop) add('split', 3, null);
+    if (bottom.category === 'pants' && wide(bottom)) { if (shortTop) add('wideTop', 5, 'the waist shows above the wide legs'); else if (longTop) add('wideTop', -7, 'a long untucked top over wide legs shortens the leg'); }
+    if (bottom.category === 'skirt' && bottom.length === 'Midi') { if (shortTop || has(top, ['Fitted'])) add('midi', 5, 'a defined waist with the midi'); else if (loose(top)) add('midi', -6, 'an untucked loose top over a midi hides the waist'); }
+  }
+  if (layer) {
+    if (['Long', 'Knee'].includes(layer.length)) { if (slim(bottom) || (bottom?.category === 'skirt' && !wide(bottom))) add('longLayer', 5, 'a long layer over a slim shape'); else if (wide(bottom)) add('longLayer', -6, 'a long layer over wide legs adds bulk all the way down'); }
+    if (['Cropped', 'Waist'].includes(layer.length)) { if (bottom?.rise === 'High' || lenOf === 'Midi' || dress) add('cropLayer', 5, 'the cropped layer ends at the waist'); else if (longTop) add('cropLayer', -5, 'a long top sticks out under the cropped layer'); }
+  }
+  if (lenOf === 'Mid-calf') { const boots = shoes && /boot/i.test((shoes.name || '') + ' ' + (shoes.kind || '')); if (!boots) add('hem', -5, 'mid-calf hems hit the widest part of the calf; boots that meet the hem help'); }
+  else if (['Knee', 'Ankle'].includes(lenOf)) add('hem', 2, null);
+  const lab = p => p?.colours?.[0]?.hex ? hexToLab(p.colours[0].hex) : null;
+  if (top && bottom && lab(top) && lab(bottom) && deltaE00(lab(top), lab(bottom)) < 15) add('column', layer ? 6 : 3, layer ? 'one colour top to bottom under an open layer draws a long line' : 'one colour top to bottom draws a long line');
+  if (shoes && shoes.weight && (bottom || dress)) {
+    const b = bottom || dress;
+    if (wide(b) && shoes.weight === 'Slim / delicate') add('shoeWeight', -6, 'delicate shoes look lost under wide legs');
+    else if (wide(b) && shoes.weight === 'Chunky') add('shoeWeight', 4, 'chunky shoes carry the wide legs');
+    else if (slim(b) && shoes.weight === 'Chunky' && b.category === 'pants') add('shoeWeight', -3, 'chunky shoes under slim pants can look heavy');
+    else if (slim(b) && shoes.weight !== 'Chunky') add('shoeWeight', 2, null);
+  }
+  const pat = pieces.filter(p => p.pattern && !['Solid', 'Texture'].includes(p.pattern) && !['shoes', 'bag', 'accessory', 'hair'].includes(p.category));
+  if (pat.length >= 2) add('statement', -8, 'two patterns; keep one of them quieter');
+  else if (pat.length === 1) add('statement', 2, null);
+  const longLoose = [layer, top, dress].filter(Boolean).some(p => (['Long', 'Knee'].includes(p.length) && p.category === 'cardigan') || (loose(p) && p !== top) || (p === top && loose(top) && !tucked) || (p === dress && loose(dress)));
+  if (belted && longLoose) add('belt', 5, 'the belt gives the loose piece a waist');
+  else if (longLoose && !belted && w('belt') === 1) add('belt', -2, 'a belt could give the loose piece a waist');
+  const neck = (top || dress)?.neckline, nk = pieces.find(p => p.category === 'accessory' && p.kind === 'Necklace');
+  if (neck && nk?.nlen) {
+    const ok = { 'V-neck': ['Pendant', 'Long chain'], 'Scoop': ['Pendant', 'Short / choker'], 'Crew': ['Long chain'], 'High / turtle': ['Long chain'], 'Boat': ['Short / choker', 'Long chain'], 'Square': ['Short / choker', 'Pendant'], 'Sweetheart': ['Short / choker', 'Pendant'], 'Off-shoulder': ['Short / choker'], 'Collar': [], 'Cowl': [] }[neck];
+    if (ok) { if (ok.includes(nk.nlen)) add('necklace', 4, `the ${nk.nlen.toLowerCase()} suits the ${neck.toLowerCase()} neckline`); else add('necklace', -4, `a ${nk.nlen.toLowerCase()} fights the ${neck.toLowerCase()} neckline`); }
+  }
+  return { delta: d, notes, minus };
+}
+
+// ---- Proportion and flattery: long-standing dressmaking guidance applied to your body profile ----
+// Each rule is small; together they nudge the styling score and explain why.
+function bodyRules(pieces, B) {
+  if (!B || !Object.keys(B).length) return { delta: 0, notes: [], minus: [] };
+  let d = 0; const notes = [], minus = [], add = (v, why) => { d += v; if (why) { notes.push(why); if (v < 0) minus.push(why); } };
+  const top = pieces.find(p => p.category === 'top') || pieces.find(p => p.category === 'sweater');
+  const bottom = pieces.find(p => p.category === 'pants' || p.category === 'skirt'), dress = pieces.find(p => p.category === 'dress');
+  const layer = pieces.find(p => ['cardigan', 'jacket', 'coat'].includes(p.category) || (p !== top && isOverLayer(p)));
+  const fit = p => p?.fit || [], loose = p => fit(p).some(f => ['Oversized', 'Relaxed', 'Flowy'].includes(f));
+  const tucked = top && fit(top).some(f => f === 'Tucked in' || f === 'Half-tucked'), belted = pieces.some(p => fit(p).includes('Belted'));
+  const lab = p => p?.colours?.[0]?.hex ? hexToLab(p.colours[0].hex) : null, Lt = lab(top || dress), Lb = lab(bottom);
+  const waistUp = tucked || ['Cropped', 'Waist'].includes(top?.length) || bottom?.rise === 'High';
+  const upper = top || dress, neck = upper?.neckline;
+  // Leg and torso length: the waistline you show sets where the eye splits the body.
+  if (top && bottom) {
+    if (B.legTorso === 'longTorso') { if (waistUp) add(5, 'a higher waistline balances a longer torso'); if (bottom.rise === 'Low') add(-6, 'a low rise lengthens the torso further'); }
+    if (B.legTorso === 'longLegs' && ['Hip', 'Long'].includes(top.length) && !tucked) add(2, 'a longer top suits your longer legs');
+  }
+  // Shoulders and hips: add interest to the narrower half, keep the wider half simple.
+  const brighter = (a, b) => a && b && (chroma(a) - chroma(b) > 15 || a[0] - b[0] > 20);
+  if (B.shoulderHip === 'shoulders') {
+    if (bottom && (loose(bottom) || (bottom.pattern && !['Solid', 'Texture'].includes(bottom.pattern)) || brighter(Lb, Lt))) add(4, 'interest below balances broader shoulders');
+    if (['Boat', 'Off-shoulder'].includes(neck)) add(-4, 'a wide neckline widens the shoulders more');
+    if (['V-neck', 'Scoop'].includes(neck)) add(3, 'a V or scoop narrows the shoulder line');
+  }
+  if (B.shoulderHip === 'hips') {
+    if (upper && (brighter(Lt, Lb) || ['Boat', 'Square', 'Off-shoulder'].includes(neck) || (upper.pattern && !['Solid', 'Texture'].includes(upper.pattern)))) add(4, 'interest up top balances wider hips');
+    if (bottom && Lb && Lb[0] > 70 && fit(bottom).includes('Fitted')) add(-4, 'a pale, close bottom draws the eye to the hips');
+    if (Lt && Lb && Lb[0] < Lt[0] - 15) add(2, 'a darker bottom than top keeps the balance');
+  }
+  // Waist: show it when it's defined; straight shapes don't need forcing.
+  if (B.waist === 'defined') { if (tucked || belted || (dress && fit(dress).includes('Fitted'))) add(4, 'shows your waist'); else if (top && bottom && loose(top) && loose(bottom)) add(-4, 'hides your waist under volume on both halves'); }
+  if (B.waist === 'straight' && top && bottom && (loose(top) || fit(top).includes('Relaxed')) && !belted) add(2, 'a straighter cut follows your lines');
+  // Height and scale.
+  const tonal = Lt && Lb && deltaE00(Lt, Lb) < 15;
+  if (B.height === 'petite') {
+    if (tonal || dress) add(4, 'one colour top to bottom adds height');
+    if (['Midi'].includes(bottom?.length || dress?.length) && !pieces.some(p => p.category === 'shoes' && /heel|platform|wedge/i.test((p.name || '') + ' ' + (p.notes || '')))) add(-3, 'midi length can shorten you; a heel or slit helps');
+    if (top && bottom && fit(top).includes('Oversized') && loose(bottom)) add(-4, 'lots of volume can swamp a smaller frame');
+  }
+  if (B.height === 'tall' && (['Maxi', 'Full length'].includes(bottom?.length || dress?.length) || layer?.length === 'Long')) add(2, 'long lines suit your height');
+  // Vertical line: an open layer draws a line down the body.
+  if (layer && (B.lowkey || []).includes('midsection')) add(3, 'the open layer draws a vertical line over the middle');
+  // What you like to show, and what you'd rather keep low-key.
+  const hi = B.highlight || [], lo = B.lowkey || [];
+  if (hi.includes('waist') && (tucked || belted)) add(3, 'highlights your waist');
+  if (hi.includes('legs') && (['Shorts', 'Mini', 'Knee'].includes(bottom?.length || dress?.length) || fit(bottom).includes('Fitted'))) add(3, 'shows your legs');
+  if (hi.includes('shoulders') && (['Boat', 'Off-shoulder', 'Square'].includes(neck) || upper?.sleeve === 'Sleeveless')) add(3, 'shows your shoulders');
+  if (hi.includes('neck') && ['V-neck', 'Scoop', 'Square', 'Sweetheart'].includes(neck)) add(3, 'opens up the neck and collarbones');
+  if (lo.includes('midsection')) { if (top?.length === 'Cropped') add(-6, 'a cropped top shows the midsection'); if (tucked && Lt && Lb && deltaE00(Lt, Lb) > 35) add(-3, 'strong contrast at the waist draws the eye there'); }
+  if (lo.includes('hips') && bottom && Lb && Lb[0] > 70 && fit(bottom).includes('Fitted')) add(-4, 'a light, close bottom draws attention to the hips');
+  if (lo.includes('arms') && upper?.sleeve === 'Sleeveless' && !layer) add(-5, 'sleeveless with no layer shows the arms');
+  if (lo.includes('bust')) { if (['High / turtle'].includes(neck)) add(-2, 'a high neck makes the bust look larger'); if (['V-neck', 'Scoop'].includes(neck)) add(2, 'a V or scoop breaks up the bust line'); }
+  // Fit and neckline preferences.
+  if (B.fitPref === 'fitted' && pieces.some(p => fit(p).includes('Fitted'))) add(2, null);
+  if (B.fitPref === 'mix' && top && bottom && (loose(top) !== loose(bottom))) add(3, 'one fitted and one relaxed piece, how you like it');
+  if (B.fitPref === 'relaxed' && top && loose(top)) add(2, null);
+  if ((B.necklines || []).length && neck) { if (B.necklines.includes(neck)) add(4, `a ${neck.toLowerCase()} neckline, one you like`); else add(-1, null); }
+  return { delta: Math.max(-20, Math.min(15, d)), notes, minus };
 }
 
 // ---- small pieces: accessories, shoes, bags get their own judgement ----
@@ -217,6 +341,7 @@ export function accentScore(acc, outfit, ctx) {
   if (acc.fav) score += 4;
   const d = ctx.worn?.get(acc.id);
   if (d == null || d > 14) { score += 4; if (d != null && acc.category === 'accessory') reasons.push('not worn in a while'); }
+  if (acc.kind === 'Necklace' && acc.nlen) { const g = generalRules([...outfit.filter(p => p && p.category !== 'accessory'), acc], ctx.rules || {}); const nk = g.notes.find(n => n.includes('neckline')); if (nk) { score += g.minus.includes(nk) ? -10 : 8; reasons.push(nk); } }
   return { score: Math.max(0, Math.min(100, Math.round(score))), reasons };
 }
 const pickAccents = (cands, outfit, ctx, n) => cands.map(c => ({ c, ...accentScore(c, outfit, ctx) })).sort((a, b) => b.score - a.score).slice(0, n);
@@ -267,7 +392,7 @@ export function scoreOutfit(pieces, ctx) {
     const outer = pieces.filter(p => ['cardigan', 'jacket', 'coat'].includes(p.category) || isOverLayer(p));
     if (outer.length && main.some(p => warmthFit(p, t) === 'layer')) reasons.push(`${outer.map(o => o.category).join(' + ')} over lighter pieces for ${WEATHER[t][1].toLowerCase()} weather`);
   }
-  const st = styleRules(pieces, ctx.season || '');
+  const st = styleRules(pieces, ctx.season || '', ctx.body, ctx.rules || {});
   reasons.push(...st.notes);
   const parts = { harmony: H.score, palette, dress: Math.round(dress), contrast: contrastScore, style: st.score };
   const ws = [[H.score, 0.3], [palette, 0.3], [contrastScore, 0.2], [st.score, 0.2]].filter(([v]) => v != null);
@@ -277,6 +402,10 @@ export function scoreOutfit(pieces, ctx) {
 
 // ---- generating new combinations ----
 export const BOTTOMS = new Set(['pants', 'skirt']);
+// "Festival only" pieces are only put with festival pieces (tagged Festival or Festival only).
+export const festOnly = p => (p?.extras || []).includes('Festival only');
+const fest = p => (p?.extras || []).some(e => e === 'Festival' || e === 'Festival only');
+export const festOK = ps => { ps = ps.filter(p => p && !['hair', 'accessory', 'bag'].includes(p.category)); return !ps.some(festOnly) || ps.every(fest); };
 export const oneBottom = ps => ps.filter(p => p && BOTTOMS.has(p.category)).length <= 1;
 // One top per outfit: a sweater is a main piece like any top. Only cardigans and pieces tagged as layering go over.
 export const TOPS = new Set(['top', 'sweater']);
@@ -300,7 +429,7 @@ export function dressBase(base, pool, ctx) {
   // (never over a sweater); jackets and coats over anything. A sweater is a main piece, not a layer.
   const overOK = p => p.category === 'jacket' || p.category === 'coat' || ((p.category === 'cardigan' || isOverLayer(p)) && !topIsSweater);
   const soft = p => p.category !== 'jacket' && p.category !== 'coat';
-  const layerC = pool.filter(p => overOK(p) && !has(p.id) && (!R.noOuter || soft(p)) && (layersNeeded ? wr(p)[1] >= Math.min(t, 4) - 1 : true));
+  const layerC = pool.filter(p => overOK(p) && !has(p.id) && festOK([...base, p]) && (!R.noOuter || soft(p)) && (layersNeeded ? wr(p)[1] >= Math.min(t, 4) - 1 : true));
   let layerOpts = pickBest(layerC.filter(p => t < 4 || !soft(p) || layerC.every(soft)), base, ctx, 6);
   if (rain) layerOpts.sort((a, b) => soft(a) - soft(b));
   if (t >= 4 && !R.noOuter) layerOpts.sort((a, b) => (b.category === 'coat') - (a.category === 'coat'));
@@ -311,7 +440,7 @@ export function dressBase(base, pool, ctx) {
   const layer = F.layer || (layersNeeded ? layerOpts[0] || null : null);
   const withLayer = layer ? [...base, layer] : base;
   if (layersNeeded && !layer && base.some(b => warmthFit(b, t) === 'layer')) return null; // too light, nothing to put over
-  const shoeC = pool.filter(p => p.category === 'shoes' && !(rain && /suede/i.test((p.fabric || []).join(' ') + ' ' + (p.name || '') + ' ' + (p.notes || ''))));
+  const shoeC = pool.filter(p => p.category === 'shoes' && festOK([...base, p]) && !(rain && /suede/i.test((p.fabric || []).join(' ') + ' ' + (p.name || '') + ' ' + (p.notes || ''))));
   const shoeS = pickAccents(shoeC, withLayer, ctx, R.noShoes ? 3 : 4), shoeOpts = shoeS.map(x => x.c);
   if (F.shoes) shoeOpts.unshift(F.shoes);
   const shoes = F.shoes || (R.noShoes ? null : shoeOpts[0] || null);
@@ -358,7 +487,7 @@ export function newCombos(items, ctx, skip, worn, max = 5) {
     else if (c === 'hair') ctx.force.hair = must;
   }
   const bases = [...dresses.map(d => [d])];
-  for (const a of tops) for (const b of bottoms) if (!BOTTOMS.has(a.category)) bases.push([a, b]);
+  for (const a of tops) for (const b of bottoms) if (!BOTTOMS.has(a.category) && festOK([a, b])) bases.push([a, b]);
   // Quick pass on the base alone, then fully dress the best ones.
   const quick = bases.filter(b => must || !skip.has(sig(b.map(p => p.id)))).map(b => {
     let s = scoreOutfit(b, ctx).score;

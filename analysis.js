@@ -117,7 +117,7 @@ export function analyse(img, pose, { skinHex, hairHex, prof, contrast }) {
   if (est.length) notes.push(`Couldn't see your ${est.length > 1 ? est.slice(0, -1).join(', ') + ' and ' + est.at(-1) : est[0]}, so those positions are estimated`);
   if (!mouth.one) notes.push("Your face is hidden (mirror selfie?), so the face colour check uses the area under your chin");
   return {
-    v: 1, W, H, face, neckline, split, notes, est, lm: lm.map(l => [Math.round(l.x * 1000) / 1000, Math.round(l.y * 1000) / 1000, Math.round(l.v * 100) / 100]),
+    v: 1, W, H, face, neckline, split, notes, est, w: bodyWidths(lm, mask, W, H), lm: lm.map(l => [Math.round(l.x * 1000) / 1000, Math.round(l.y * 1000) / 1000, Math.round(l.v * 100) / 100]),
     lines: lines.map(l => ({ ...l, fy: l.y / H })),
     zone: [fz.x0 / W, fz.y0 / H, (fz.x1 - fz.x0) / W, (fz.y1 - fz.y0) / H],
     marks: { sh: [sh.x / W, sh.y / H], hip: [hip.x / W, hip.y / H], knee: [knee.x / W, knee.y / H], ank: [ank.x / W, ank.y / H] },
@@ -223,4 +223,127 @@ export function pieceAt(img, found, fx, fy) {
   }
   if (n < 60) return null;
   return { role: 'any', label: 'Piece you tapped', mask, box: [bx0, by0, bx1, by1], colours: [{ hex: labToHex(m), share: 1 }] };
+}
+
+// ---------- Reading tags from a photo (suggestions only; you confirm them) ----------
+// Pose landmark ids for arms.
+const ARM = { L: [11, 13, 15], R: [12, 14, 16] };
+const at = (mask, W, H, x, y) => { x = Math.round(x); y = Math.round(y); return x >= 0 && y >= 0 && x < W && y < H && mask[y * W + x] > 0.5; };
+// Width of the run of mask pixels through (cx, y), split into left and right halves.
+function runAt(mask, W, H, cx, y) {
+  y = Math.round(y); if (y < 0 || y >= H) return null;
+  let l = Math.round(cx), r = Math.round(cx);
+  if (!at(mask, W, H, cx, y)) { let f = -1; for (let d = 1; d < W * 0.08; d++) { if (at(mask, W, H, cx - d, y)) { f = cx - d; break; } if (at(mask, W, H, cx + d, y)) { f = cx + d; break; } } if (f < 0) return null; l = r = Math.round(f); }
+  let gap = 0; while (l > 0 && (at(mask, W, H, l - 1, y) || (gap < 2 && at(mask, W, H, l - 2, y)))) l--;
+  while (r < W - 1 && (at(mask, W, H, r + 1, y) || at(mask, W, H, r + 2, y))) r++;
+  return { l, r, left: cx - l, right: r - cx, w: r - l };
+}
+function bodyPts(lm, W, H) {
+  const pt = i => ({ x: lm[i].x * W, y: lm[i].y * H, ok: lm[i].v > 0.5 && lm[i].y > 0 && lm[i].y < 1 });
+  const mid = (a, b) => { const A = pt(a), B = pt(b); return { x: (A.x + B.x) / 2, y: (A.y + B.y) / 2, ok: A.ok && B.ok }; };
+  const sh = mid(11, 12), hip = mid(23, 24), knee = mid(25, 26), ank = mid(27, 28);
+  const sw = Math.hypot(pt(11).x - pt(12).x, pt(11).y - pt(12).y);
+  return { pt, sh, hip, knee, ank, sw, t: hip.y - sh.y };
+}
+// Is an arm (elbow or wrist) lying against the body near this row, on this side?
+function armNear(B, side, y, edgeX, W) {
+  return ARM[side].slice(1).some(i => { const p = B.pt(i); return p.ok && Math.abs(p.y - y) < B.t * 0.3 && Math.abs(p.x - edgeX) < W * 0.05; });
+}
+// Piece worn in a photo: mask is the piece, lm the body points.
+export function readPiece(W, H, lm, mask, role) {
+  if (!lm) return null;
+  const B = bodyPts(lm, W, H); if (!B.sh.ok || !B.hip.ok || B.t <= 0) return null;
+  const out = {}, why = {};
+  const rows = []; let y0 = H, y1 = -1;
+  const cxAt = y => B.sh.x + (B.hip.x - B.sh.x) * Math.max(0, Math.min(1.5, (y - B.sh.y) / B.t));
+  for (let y = 0; y < H; y++) { const r = runAt(mask, W, H, cxAt(y), y); if (r && r.w > B.sw * 0.25) { if (y < y0) y0 = y; y1 = y; } }
+  if (y1 < 0) return null;
+  const upper = ['top', 'sweater', 'cardigan', 'jacket', 'coat', 'dress'].includes(role);
+  const legLen = B.ank.ok ? B.ank.y - B.hip.y : 2 * B.t;
+  // Length
+  if (['top', 'sweater', 'cardigan', 'jacket'].includes(role)) { const r = (y1 - B.sh.y) / B.t; out.length = r < 0.62 ? 'Cropped' : r < 0.86 ? 'Waist' : r < 1.2 ? 'Hip' : 'Long'; }
+  if (role === 'coat') { const p = (y1 - B.hip.y) / legLen; out.length = p < 0.25 ? 'Hip' : p < 0.65 ? 'Knee' : 'Long'; }
+  if ((role === 'pants' || role === 'skirt' || role === 'dress') && B.ank.ok) {
+    const p = (y1 - B.hip.y) / legLen;
+    out.length = role === 'pants' ? (p < 0.35 ? 'Shorts' : p < 0.84 ? 'Cropped' : p < 0.96 ? 'Ankle' : 'Full length')
+      : (p < 0.38 ? 'Mini' : p < 0.6 ? 'Knee' : p < 0.76 ? 'Mid-calf' : p < 0.9 ? 'Midi' : 'Maxi');
+  }
+  // Sleeves: how far down each arm the piece reaches.
+  if (upper) {
+    let best = -1;
+    for (const s of ['L', 'R']) {
+      const [a, b, c] = ARM[s].map(B.pt); if (!a.ok || !b.ok) continue;
+      const pts = [[a, b, 0.25], [a, b, 0.5], [a, b, 0.75], [a, b, 1], ...(c.ok ? [[b, c, 0.35], [b, c, 0.65], [b, c, 0.92]] : [])];
+      let reach = 0;
+      pts.forEach(([p, q, f], i) => { const x = p.x + (q.x - p.x) * f, y = p.y + (q.y - p.y) * f; let hit = 0; for (const [dx, dy] of [[0, 0], [3, 0], [-3, 0], [0, 3], [0, -3]]) hit += at(mask, W, H, x + dx, y + dy); if (hit >= 3 && reach === i) reach = i + 1; });
+      best = Math.max(best, reach);
+    }
+    if (best >= 0) { const s = best <= 0 ? 'Sleeveless' : best <= 2 ? 'Short' : best <= 4 ? 'Elbow' : best <= 6 ? '3/4' : 'Long'; out.sleeve = s; }
+  }
+  // Fit: width of the piece against the shoulder width, skipping a side with an arm lying against it.
+  const halfW = y => { const r = runAt(mask, W, H, cxAt(y), y); if (!r) return null; const okL = !armNear(B, 'L', y, r.l, W) && !armNear(B, 'R', y, r.l, W), okR = !armNear(B, 'R', y, r.r, W) && !armNear(B, 'L', y, r.r, W); return okL && okR ? r.w / 2 : okL ? r.left : okR ? r.right : null; };
+  if (['top', 'sweater', 'cardigan', 'jacket', 'coat', 'dress'].includes(role)) {
+    const ws = [0.55, 0.65, 0.75].map(f => halfW(B.sh.y + f * B.t)).filter(v => v != null);
+    if (ws.length) { const r = 2 * Math.min(...ws) / B.sw; out.fit = r < 1.05 ? 'Fitted' : r < 1.3 ? 'Relaxed' : 'Oversized'; why.fit = Math.round(r * 100) / 100; }
+  }
+  if (role === 'pants' && B.ank.ok) {
+    const y = B.hip.y + 0.85 * legLen, rs = [];
+    for (const k of [25, 26]) { const kp = B.pt(k), ap = B.pt(k + 2); if (!kp.ok || !ap.ok) continue; const r = runAt(mask, W, H, kp.x + (ap.x - kp.x) * 0.7, y); if (r) rs.push(r.w); }
+    if (rs.length) { const r = Math.min(...rs) / legLen; out.fit = r > 0.26 ? 'Wide / flared' : r < 0.18 ? 'Slim' : null; why.leg = Math.round(r * 100) / 100; }
+  }
+  if (role === 'skirt' || role === 'dress') {
+    const top = halfW(Math.max(y0, B.hip.y)), bot = halfW(y1 - 0.05 * (y1 - y0));
+    if (top && bot && y1 - B.hip.y > B.t * 0.4) { const r = bot / top; if (role === 'skirt') out.fit = r > 1.4 ? 'Wide / flared' : r < 1.1 ? 'Slim' : null; else if (r > 1.4) out.flowy = true; }
+  }
+  // Neckline: where the piece starts at your centre line, and the shape of the opening.
+  if (['top', 'sweater', 'dress'].includes(role)) {
+    let ty = null; for (let y = Math.round(B.sh.y - 0.3 * B.t); y < B.sh.y + 0.5 * B.t; y++) if (at(mask, W, H, B.sh.x, y)) { ty = y; break; }
+    if (ty != null) {
+      const d = (ty - B.sh.y) / B.t;
+      out.depth = d < 0.06 ? 'High' : d < 0.2 ? 'Medium' : 'Low';
+      const open = y => { let l = B.sh.x, r = B.sh.x; while (l > B.sh.x - B.sw && !at(mask, W, H, l, y)) l--; while (r < B.sh.x + B.sw && !at(mask, W, H, r, y)) r++; return r - l; };
+      if (d < -0.08) out.neckline = 'High / turtle';
+      else if (d < 0.08) out.neckline = open(B.sh.y - 0.02 * B.t) > 0.7 * B.sw ? 'Boat' : 'Crew';
+      else { const wTop = open(B.sh.y + 0.01 * B.t), wMid = open(B.sh.y + (ty - B.sh.y) * 0.55); const r = wMid / Math.max(1, wTop); out.neckline = r < 0.62 ? 'V-neck' : r > 0.9 ? 'Square' : 'Scoop'; }
+    }
+  }
+  return { tags: out, why };
+}
+// Piece on a hanger or laid flat: only its outline to go on, so fewer and rougher readings.
+export function readHanger(mask, W, H, role) {
+  let x0 = W, x1 = -1, y0 = H, y1 = -1;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (mask[y * W + x] > 0.5) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 < 0) return null;
+  const h = y1 - y0, out = {};
+  const runs = y => { y = Math.round(y); const r = []; let s = -1; for (let x = x0; x <= x1 + 1; x++) { const on = x <= x1 && mask[y * W + x] > 0.5; if (on && s < 0) s = x; if (!on && s >= 0) { if (x - s > 2) r.push(x - s); s = -1; } } return r; };
+  const width = y => runs(y).reduce((a, b) => a + b, 0) + 0, span = y => { const r = runs(y); return r.length ? r : null; };
+  if (role === 'pants') {
+    const w0 = width(y0 + 0.08 * h), aspect = h / Math.max(1, w0);
+    if (aspect < 1.1) out.length = 'Shorts'; else if (aspect < 2.1) out.length = 'Cropped';
+    const leg = span(y0 + 0.88 * h); if (leg && leg.length >= 2 && h > 0) { const r = Math.min(...leg.slice(0, 2)) / h; out.fit = r > 0.22 ? 'Wide / flared' : r < 0.15 ? 'Slim' : null; }
+  }
+  if (role === 'skirt') {
+    const top = width(y0 + 0.15 * h), bot = width(y0 + 0.9 * h), aspect = h / Math.max(1, top);
+    out.length = aspect < 1.35 ? 'Mini' : aspect < 1.95 ? 'Knee' : aspect < 2.6 ? 'Midi' : 'Maxi';
+    const r = bot / Math.max(1, top); out.fit = r > 1.5 ? 'Wide / flared' : r < 1.15 ? 'Slim' : null;
+  }
+  if (role === 'top' || role === 'sweater') {
+    const mid = span(y0 + 0.6 * h);
+    if (mid && mid.length >= 3) out.sleeve = 'Long';
+    if (mid && mid.length === 1) { const a = h / mid[0]; out.length = a < 0.85 ? 'Cropped' : a < 1.1 ? 'Waist' : a < 1.45 ? 'Hip' : 'Long'; }
+  }
+  for (const k of Object.keys(out)) if (out[k] == null) delete out[k];
+  return { tags: out, why: {} };
+}
+// Your outline at shoulders, waist and hips, from the person mask. Only meaningful in close-fitting clothes.
+export function bodyWidths(lm, mask, W, H) {
+  if (!lm || !mask) return null;
+  const B = bodyPts(lm, W, H); if (!B.sh.ok || !B.hip.ok || B.t <= 0) return null;
+  const cx = y => B.sh.x + (B.hip.x - B.sh.x) * Math.max(0, Math.min(1.4, (y - B.sh.y) / B.t));
+  const half = y => { const r = runAt(mask, W, H, cx(y), y); if (!r) return null; const nl = armNear(B, 'L', y, r.l, W) || armNear(B, 'R', y, r.l, W), nr = armNear(B, 'R', y, r.r, W) || armNear(B, 'L', y, r.r, W); if (nl && nr) return null; return 2 * (nl ? r.right : nr ? r.left : r.w / 2); };
+  const shw = half(B.sh.y + 0.08 * B.t);
+  let wa = null; for (let f = 0.4; f <= 0.95; f += 0.05) { const v = half(B.sh.y + f * B.t); if (v != null && (wa == null || v < wa)) wa = v; }
+  let hi = null; for (let f = 0.95; f <= 1.35; f += 0.05) { const v = half(B.sh.y + f * B.t); if (v != null && (hi == null || v > hi)) hi = v; }
+  if (!shw || !wa || !hi) return null;
+  return { sh: shw / B.sw, wa: wa / B.sw, hi: hi / B.sw };
 }

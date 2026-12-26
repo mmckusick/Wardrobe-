@@ -264,3 +264,33 @@ input[type=range]{accent-color:var(--acc)}
 .collage.cg{overflow:hidden}
 .collage .pcs.st .stm,.collage .pcs.st .ste{height:100%}
 .collage .pcs.st img{flex:1 1 0;height:0}
+/* v45 compact Today settings */
+details.ctxsum{background:var(--card);border-radius:16px;padding:4px 12px;margin:4px 0 10px;box-shadow:var(--shadow)}
+details.ctxsum>summary{list-style:none;display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer}
+details.ctxsum>summary::-webkit-details-marker{display:none}
+.ctxline{flex:1;font-size:15px}.ctxchg{font-size:13px;color:var(--acc);background:var(--soft);border-radius:99px;padding:4px 10px}
+details.ctxsum[open] .ctxchg{opacity:.6}
+details.fold{background:var(--card);border-radius:16px;padding:2px 12px;margin:10px 0;box-shadow:var(--shadow)}
+details.fold>summary{list-style:none;display:flex;align-items:center;gap:6px;min-height:46px;cursor:pointer}
+details.fold>summary::-webkit-details-marker{display:none}
+details.fold[open]>summary .ctxchg{transform:rotate(180deg)}
+.toolsmore{display:contents}
+.card.guide{display:flex;flex-direction:column;gap:6px}
+.gstep{all:unset;display:flex;align-items:center;gap:10px;padding:8px 4px;border-top:1px solid var(--line);cursor:pointer}
+.gstep .small{display:block}
+.gnum{width:24px;height:24px;border-radius:50%;border:2px solid var(--acc);display:grid;place-items:center;color:var(--acc-ink);font-size:13px;flex:none}
+.gstep.done .gnum{background:var(--acc)}.gstep.done b{color:var(--mute);text-decoration:line-through}
+
+/* v46: style rules, shape, outfit check, buy check */
+.srule{padding:10px 0;border-bottom:1px solid var(--line)}
+.srule:last-of-type{border-bottom:0}
+.srule p{margin:2px 0 6px}
+.measg{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.measg label{display:flex;flex-direction:column;font-size:13px;gap:4px}
+.measg input{width:100%}
+.ocheck ul{margin:4px 0 8px;padding-left:20px}
+.ocheck li{margin:2px 0}
+.ochd{font-weight:600;margin:10px 0 0}
+.ckimg canvas{max-height:46vh;object-fit:contain}
+.chip.sug{outline:2px dashed var(--acc);outline-offset:2px}
+.suggnote{font-size:13px;background:var(--soft);border-radius:10px;padding:8px 10px;margin:8px 0}
