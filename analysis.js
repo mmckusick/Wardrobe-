@@ -5,6 +5,20 @@ import { rgbToLab, labToHex, hexToLab, mainColours, scoreColour, colourName } fr
 
 const P = { nose: 0, mouthL: 9, mouthR: 10, shL: 11, shR: 12, hipL: 23, hipR: 24, kneeL: 25, kneeR: 26, ankL: 27, ankR: 28, heelL: 29, heelR: 30 };
 const de = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+// Could this colour be skin? (Rules out a black or white turtleneck read as "skin" at the neck.)
+const skinLike = l => { if (!l) return false; const [L, A, B] = l, h = Math.atan2(B, A) * 180 / Math.PI; return L > 20 && L < 93 && A > 1 && B > 4 && A < 40 && B < 45 && h > 15 && h < 85; };
+// Skin reference: neck, then cheeks, then your saved sample, keeping the first that looks like skin.
+function skinRef(lm, W, H, labAt, person, stored) {
+  const pt = i => ({ x: lm[i].x * W, y: lm[i].y * H, ok: lm[i].v > 0.5 && lm[i].y > 0 && lm[i].y < 1 });
+  const sw = Math.hypot(pt(11).x - pt(12).x, pt(11).y - pt(12).y), r = Math.max(2, Math.round(sw * 0.035));
+  const patch = (cx, cy) => { const s = []; for (let y = Math.round(cy) - r; y <= cy + r; y++) for (let x = Math.round(cx) - r; x <= cx + r; x++) if (x >= 0 && y >= 0 && x < W && y < H && person(x, y)) s.push(labAt(x, y)); if (!s.length) return null; s.sort((a, b) => a[0] - b[0]); return s[s.length >> 1]; };
+  const c = [], mo = [pt(9), pt(10)], sh = [pt(11), pt(12)];
+  if ((mo[0].ok || mo[1].ok) && sh[0].ok && sh[1].ok) { const my = (mo[0].y + mo[1].y) / 2, sy = (sh[0].y + sh[1].y) / 2; c.push(patch((sh[0].x + sh[1].x) / 2, my + (sy - my) * 0.45)); }
+  for (const [eye, m] of [[2, 9], [5, 10]]) { const e = pt(eye), q = pt(m); if (e.ok && q.ok) c.push(patch(e.x + (q.x - e.x) * 0.15, e.y + (q.y - e.y) * 0.55)); }
+  const ok = c.filter(skinLike);
+  if (ok.length) { const s = ok[0]; return stored && skinLike(stored) && de(s, stored) > 35 ? stored : s; }
+  return skinLike(stored) ? stored : null;
+}
 
 export function analyse(img, pose, { skinHex, hairHex, prof, contrast }) {
   const W = img.width, H = img.height, lm = pose.lm, mask = pose.mask;
@@ -25,15 +39,8 @@ export function analyse(img, pose, { skinHex, hairHex, prof, contrast }) {
 
   // Skin reference from this photo: the neck, between mouth and shoulders (lighting matches the photo).
   const mouth = mid(P.mouthL, P.mouthR);
-  let skin = null;
-  if (mouth.one) {
-    const ny = Math.round(mouth.y + (sh.y - mouth.y) * 0.45), nx = Math.round(sh.x), r = Math.max(2, Math.round(sw * 0.04));
-    const s = [];
-    for (let y = ny - r; y <= ny + r; y++) for (let x = nx - r; x <= nx + r; x++) if (x >= 0 && y >= 0 && x < W && y < H && person(x, y)) s.push(labAt(x, y));
-    if (s.length) { s.sort((a, b) => a[0] - b[0]); skin = s[s.length >> 1]; }
-  }
   const stored = skinHex ? hexToLab(skinHex) : null;
-  if (!skin || (stored && de(skin, stored) > 35)) skin = stored || skin;
+  const skin = skinRef(lm, W, H, labAt, person, stored);
   const hair = hairHex ? hexToLab(hairHex) : null;
   const isSkin = l => skin && de(l, skin) < 18;
   const isHair = l => hair && de(l, hair) < 12;
@@ -74,10 +81,10 @@ export function analyse(img, pose, { skinHex, hairHex, prof, contrast }) {
 
   const where = y => {
     const t = (y - sh.y) / torso;
-    if (t < 0.45) return 'under the bust';
-    if (t < 0.7) return 'at your natural waist';
-    if (t < 0.9) return 'at your high hip';
-    if (t < 1.12) return 'at your hip';
+    if (t < 0.42) return 'under the bust';
+    if (t < 0.8) return 'at your natural waist';
+    if (t < 0.97) return 'at your high hip';
+    if (t < 1.15) return 'at your hip';
     const u = (y - hip.y) / (knee.y - hip.y);
     if (u < 0.35) return 'at your upper thigh';
     if (u < 0.7) return 'at mid-thigh';
@@ -117,7 +124,7 @@ export function analyse(img, pose, { skinHex, hairHex, prof, contrast }) {
   if (est.length) notes.push(`Couldn't see your ${est.length > 1 ? est.slice(0, -1).join(', ') + ' and ' + est.at(-1) : est[0]}, so those positions are estimated`);
   if (!mouth.one) notes.push("Your face is hidden (mirror selfie?), so the face colour check uses the area under your chin");
   return {
-    v: 1, W, H, face, neckline, split, notes, est, w: bodyWidths(lm, mask, W, H), lm: lm.map(l => [Math.round(l.x * 1000) / 1000, Math.round(l.y * 1000) / 1000, Math.round(l.v * 100) / 100]),
+    v: 2, W, H, face, neckline, split, notes, est, w: bodyWidths(lm, mask, W, H), lm: lm.map(l => [Math.round(l.x * 1000) / 1000, Math.round(l.y * 1000) / 1000, Math.round(l.v * 100) / 100]),
     lines: lines.map(l => ({ ...l, fy: l.y / H })),
     zone: [fz.x0 / W, fz.y0 / H, (fz.x1 - fz.x0) / W, (fz.y1 - fz.y0) / H],
     marks: { sh: [sh.x / W, sh.y / H], hip: [hip.x / W, hip.y / H], knee: [knee.x / W, knee.y / H], ank: [ank.x / W, ank.y / H] },
@@ -143,8 +150,7 @@ export function findPieces(img, pose, { skinHex, hairHex } = {}) {
   for (let p = 0; p < W * H; p++) lab.set(rgbToLab(data[p * 4], data[p * 4 + 1], data[p * 4 + 2]), p * 3);
   const L = p => [lab[p * 3], lab[p * 3 + 1], lab[p * 3 + 2]];
   // skin from the neck if visible, else the saved sample
-  let skin = skinHex ? hexToLab(skinHex) : null;
-  const mo = pt(9); if (mo.ok) { const ny = Math.round(mo.y + (sh.y - mo.y) * 0.45), nx = Math.round(sh.x); if (ny > 0 && ny < H) { const s = L(ny * W + nx); if (!skin || de(s, skin) < 35) skin = s; } }
+  const skin = skinRef(lm, W, H, (x, y) => L(y * W + x), (x, y) => !M || M[y * W + x] > 0.5, skinHex ? hexToLab(skinHex) : null);
   // hair: your saved sample, plus a reading from beside your ears in this photo
   const hairs = hairHex ? [hexToLab(hairHex)] : [];
   for (const e of [pt(7), pt(8)]) {

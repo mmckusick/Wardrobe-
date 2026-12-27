@@ -165,7 +165,20 @@ $('#nav').addEventListener('click', e => { const b = e.target.closest('button');
 addEventListener('popstate', () => { if (S.stack.length) { const from = S.tab; S.tab = S.stack.pop(); if (from === 'edit') S.ed = null; if (from === 'pick') S.pk = null; if (from === 'outfit') S.od = null; if (from === 'photo') S.pv = null; if (from === 'tryon') S.tb = null; render(); } });
 function go(t) { S.stack.push(S.tab); S.tab = t; history.pushState({ t }, ''); render(); }
 
+// Where the picture sits inside a canvas shown with object-fit: contain (it can be letterboxed), so taps land on the right pixel.
+function fitRect(cv) {
+  const r = cv.getBoundingClientRect(); if (!cv.width || !cv.height) return r;
+  const s = Math.min(r.width / cv.width, r.height / cv.height), w = cv.width * s, h = cv.height * s, left = r.left + (r.width - w) / 2, top = r.top + (r.height - h) / 2;
+  return { left, top, width: w, height: h, right: left + w, bottom: top + h, x: left, y: top };
+}
+const MAIN_TABS = ['closet', 'outfits', 'me'];
+function goBack() {
+  const before = S.tab;
+  if (S.stack.length) { history.back(); setTimeout(() => { if (S.tab === before && S.stack.length) { S.tab = S.stack.pop(); render(); } }, 350); }
+  else setTab({ outfit: 'outfits', olist: 'outfits', photo: 'outfits', tryon: 'outfits', fromphoto: 'outfits', check: 'me', contrast: 'me', 'palette-review': 'me' }[S.tab] || 'closet');
+}
 function render() {
+  { const hb = $('#hback'); if (hb) { hb.hidden = MAIN_TABS.includes(S.tab); hb.onclick = goBack; } }
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
   $('#headx').innerHTML = '';
   scrollTo(0, 0);
@@ -276,6 +289,7 @@ async function compareSheet(first) {
 const KIND = { hanger: 'On a hanger / flat', worn: 'On me' };
 const otherKind = k => k === 'worn' ? 'hanger' : 'worn';
 function itemPhotosHTML(ed) {
+  if (ed.editingAlt) return '';
   const it = ed.item, mk = it.mainKind || 'hanger', has = ed.alt || (it.alt && !ed.altRemoved);
   const altSrc = ed.alt ? ed.alt.cut.toDataURL('image/png') : '';
   return `<div class="tagrow"><label>Photos of this item <span class="small">· the main one shows in your closet; "On me" is used when trying outfits on</span></label>
@@ -283,7 +297,7 @@ function itemPhotosHTML(ed) {
       <div class="iphc main"><div class="iphimg">${ed.cut ? `<img src="${ed.cut.toDataURL('image/png')}" alt="">` : ''}</div><span class="small"><b>Main</b></span>
         <div class="chips">${['hanger', 'worn'].map(k => `<button class="chip ${mk === k ? 'on' : ''}" data-mk="${k}">${KIND[k]}</button>`).join('')}</div></div>
       ${has ? `<div class="iphc"><div class="iphimg"><img ${altSrc ? `src="${altSrc}"` : `data-altimg="${esc(it.id)}_alt_thumb"`} alt=""></div><span class="small">${KIND[ed.alt?.kind || it.alt.kind]}</span>
-        <div class="row"><button class="btn sm" id="altMain">Make main</button><button class="btn sm ghost" id="altDel">Remove</button></div></div>`
+        <div class="row"><button class="btn sm" id="altEdit">Edit</button><button class="btn sm" id="altMain">Make main</button><button class="btn sm ghost" id="altDel">Remove</button></div></div>`
       : `<button class="iphc iphadd" id="altAdd"><span>+</span><span class="small">Add ${otherKind(mk) === 'worn' ? 'an on-me' : 'a hanger'} version</span></button>`}
     </div></div>`;
 }
@@ -305,15 +319,9 @@ function bindItemPhotos(ed) {
   });
   $('#altDel') && ($('#altDel').onclick = () => { ed.alt = null; ed.altRemoved = true; renderEdit(true); });
   $('#altMain') && ($('#altMain').onclick = async () => {
-    let alt = ed.alt;
-    if (!alt) { // load the saved second photo
-      const [o, m] = await Promise.all([db.get('images', it.id + '_alt_orig'), db.get('images', it.id + '_alt_mask')]); if (!o) return;
-      const img = await ML.loadImage(o, 1024), mc = ML.canvas(img.width, img.height), mx = mc.getContext('2d', { willReadFrequently: true }); let mask = new Float32Array(img.width * img.height).fill(1);
-      if (m) { mx.drawImage(await ML.loadImage(m, 1024), 0, 0, img.width, img.height); const d = mx.getImageData(0, 0, img.width, img.height).data; for (let p = 0; p < mask.length; p++) mask[p] = d[p * 4] / 255; }
-      alt = { img, mask, cut: ML.renderCutout(img, mask), kind: it.alt.kind };
-    }
+    const alt = await loadAlt(ed); if (!alt) return;
     const old = { img: ed.img, mask: ed.mask, cut: ed.cut, kind: it.mainKind || 'hanger' };
-    ed.wbBase = ed.wbK = ed.adj = null; ed.img = alt.img; ed.mask = alt.mask; ed.cut = alt.cut; it.mainKind = alt.kind; ed.alt = old; ed.altRemoved = false; ed.status = 'Swapped. Tap Save to keep it.';
+    ed.wbBase = ed.wbK = ed.adj = null; ed.img = alt.img; ed.mask = alt.mask; ed.cut = alt.cut; it.mainKind = alt.kind; ed.alt = old; ed.altRemoved = false; ed.hist = []; ed.status = 'Swapped. Tap Save to keep it.';
     renderEdit();
   });
 }
@@ -524,8 +532,11 @@ async function collage(ids, photoKey) {
   const photo = photoKey ? await imgURL(photoKey) : '';
   if (photo) return `<div class="collage"><img class="cover" src="${photo}" alt="Photo of you in this outfit"></div>`;
   // Fewer pieces, bigger pictures. Main pieces get the most room; shoes, bags and jewellery stack beside them.
-  const MAIN = new Set(['coat', 'jacket', 'cardigan', 'sweater', 'top', 'dress', 'pants', 'skirt']);
-  const mains = ps.filter(p => MAIN.has(p.category)), extras = ps.filter(p => !MAIN.has(p.category));
+  // Main pieces: top or sweater, bottom, dress. Cardigans, jackets, coats and over-layers go with the add-ons on the right.
+  const MAIN = new Set(['sweater', 'top', 'dress', 'pants', 'skirt']);
+  const tops = ps.filter(p => ['top', 'sweater'].includes(p.category));
+  const isMain = p => MAIN.has(p.category) && !(OF.isOverLayer(p) && tops.length > 1);
+  const mains = ps.filter(isMain), extras = ps.filter(p => !isMain(p));
   const img = (p, style = '') => `<img src="${th[ps.indexOf(p)]}" alt="${esc(CATNAME[p.realCat || p.category])}"${style ? ` style="${style}"` : ''}>`;
   if (!extras.length && mains.length >= 2 && mains.length <= 3) return `<div class="collage cg"><div class="pcs st"><div class="stm">${mains.map(p => img(p)).join('')}</div></div></div>`;
   if (!extras.length || !mains.length || mains.length > 3) {
@@ -552,17 +563,17 @@ async function renderOutfits(all = false) {
   const c = todayCtx(), ctx = ctxFor(c);
   const W = wornMaps(), M = byId();
   const skipToday = S.meta.skipToday?.date === todayStr() ? new Set(S.meta.skipToday.ids) : new Set();
-  const savedRanked = OF.rankSaved(S.outfits.filter(o => !skipToday.has(o.id) && (!S.around || outfitPieces(o, M).some(p => p.id === S.around) || Object.values(o.slots || {}).flat().includes(S.around))), M, ctx, W.outfits).map(x => { const L = learnedFor(outfitPieces(x.o, M), x.o.photos?.find(p => p.analysis)?.analysis); x.rank += (L ? 0.4 * (L.score - 50) : 0) + itemPref(outfitPieces(x.o, M)) + mixAdjust(x.o, W); return x; }).sort((a, b) => b.rank - a.rank);
+  const savedRanked = OF.rankSaved(S.outfits.filter(o => !skipToday.has(o.id) && (!S.around || outfitPieces(o, M).some(p => p.id === S.around) || Object.values(o.slots || {}).flat().includes(S.around))), M, ctx, W.outfits).map(x => { const L = learnedFor(outfitPieces(x.o, M), x.o.photos?.find(p => p.analysis)?.analysis); x.rank += (L ? 0.4 * (L.score - 50) : 0) + itemPref(outfitPieces(x.o, M)) + mixAdjust(x.o, W); x.order = blendOrder(x.score, x.rank); return x; }).sort((a, b) => b.order - a.order);
   const seenKey = [ctx.occ, ctx.t, ctx.rain, ctx.seasonNow, S.around].join('|'); if (S.seen?.key !== seenKey) S.seen = { key: seenKey, set: new Set(), round: 0, savedOff: 0 };
-  const savedAll = savedRanked.filter(x => !x.o.parent), SN = all ? 999 : 2; if (S.seen.savedOff >= savedAll.length) S.seen.savedOff = 0;
+  const savedAll = savedRanked.filter(x => !x.o.parent), SN = all ? 999 : 3; if (S.seen.savedOff >= savedAll.length) S.seen.savedOff = 0;
   const saved = savedAll.slice(S.seen.savedOff, S.seen.savedOff + SN), savedMore = savedAll.length > SN;
   const looksAll = savedRanked.filter(x => x.o.parent && extrasOf(x.o).length && S.outfits.some(b => b.id === x.o.parent)); S.seen.looksOff ||= 0; if (S.seen.looksOff >= looksAll.length) S.seen.looksOff = 0;
   const looks = looksAll.slice(S.seen.looksOff, S.seen.looksOff + SN), looksMore = looksAll.length > SN;
   const skip = new Set([...S.outfits.map(OF.outfitSig), ...(S.meta.rejected || []), ...S.seen.set]);
   const around = S.around ? M.get(S.around) : null; if (S.around && !around) S.around = null;
-  const fresh = OF.newCombos(Litems(), { ...ctx, must: around?.id }, skip, W.items, all ? 60 : 8);
+  const fresh = OF.newCombos(Litems(), { ...ctx, must: around?.id }, skip, W.items, all ? 80 : 24);
   for (const f of fresh) { f.learned = learnedFor([...f.base, f.layer, f.shoes].filter(Boolean).map(id => M.get(id))); f.rank = f.score + (f.learned ? 0.4 * (f.learned.score - 50) : 0) + itemPref([...f.base, f.layer, f.shoes].map(id => M.get(id))); f.favs = [...f.base, f.layer, f.shoes].map(id => M.get(id)).filter(p => p?.fav).length; }
-  fresh.sort((a, b) => b.rank - a.rank); fresh.length = Math.min(fresh.length, all ? 40 : 2);
+  fresh.forEach(f => f.order = blendOrder(f.score, f.rank)); fresh.sort((a, b) => b.order - a.order); fresh.length = Math.min(fresh.length, all ? 40 : 3);
   for (const sv of [...saved, ...looks]) { sv.learned = learnedFor(outfitPieces(sv.o, M), sv.o.photos?.find(p => p.analysis)?.analysis); }
   // New styled looks: a saved outfit's main pieces with extras it hasn't been worn or saved with.
   S.seen.lookSet ||= new Set();
@@ -578,9 +589,10 @@ async function renderOutfits(all = false) {
       const pcs = [...bp, lay, d.shoes, d.bag, ...d.acc].filter(Boolean), sc = OF.scoreOutfit(pcs, ctx);
       const added = [lay, d.shoes, d.bag, ...d.acc].filter(p => p && ![b.chosen?.layer, b.chosen?.shoes, b.chosen?.bag, ...(b.chosen?.acc || [])].includes(p.id));
       if (!added.length) continue;
-      newLooks.push({ base: b, chosen, key, ids: pcs.map(p => p.id), added, notes: d.notes, ...sc, rank: x.rank });
-      if (newLooks.length >= (all ? 40 : 2)) break;
-    } }
+      newLooks.push({ base: b, chosen, key, ids: pcs.map(p => p.id), added, notes: d.notes, ...sc, rank: x.rank, order: blendOrder(sc.score, sc.score + (x.rank - x.score)) });
+      if (newLooks.length >= (all ? 60 : 12)) break;
+    }
+    newLooks.sort((a, b) => b.order - a.order); newLooks.length = Math.min(newLooks.length, all ? 40 : 3); }
   S.fresh = fresh;
   // Building around one piece: every saved outfit and styled look it's in, as one swipeable row.
   let aroundCar = null;
@@ -694,7 +706,7 @@ function gridTile(host, det, html) {
 }
 function flushGrid(host) {
   const q = host._q || []; host._q = [];
-  for (let i = 0; i < q.length; i += 2) { const row = q.slice(i, i + 2); row.forEach(([t]) => host.append(t)); row.forEach(([, d]) => host.append(d)); }
+  for (let i = 0; i < q.length; i += 3) { const row = q.slice(i, i + 3); row.forEach(([t]) => host.append(t)); row.forEach(([, d]) => host.append(d)); }
 }
 // A closet picker with a type dropdown. list: items to show; onPick(id).
 function itemPicker(title, list, onPick, startCat) {
@@ -789,6 +801,8 @@ function bindCarousel(root, after = () => render()) {
   root.querySelectorAll('[data-lnew]').forEach(b => b.onclick = () => { const bo = S.outfits.find(x => x.id === b.dataset.lnew); S.extrasOpen = true; openOutfit(bo); toast('Pick extras below, then save as a styled look', 2600); });
 }
 // Rest and favourites: a mix of fit, your ratings and not repeating yourself.
+// Order = the overall score, plus half of the personal nudges (your ratings, favourite pieces, what you rate highly, resting recently worn outfits).
+const blendOrder = (score, rank) => score + 0.5 * ((rank ?? score) - score);
 function mixAdjust(o, W) {
   let adj = o.rating ? (o.rating / 2 - 3) * 3 : 0;      // ratings count a bit more on top of the fit score
   const d = W.outfits.get(o.id);
@@ -930,7 +944,7 @@ async function renderOutfit() {
     await addPhoto(o, f); renderOutfit(); };
   view.querySelectorAll('[data-pv]').forEach(b => b.onclick = () => { S.pv = { o, i: +b.dataset.pv }; go('photo'); });
   view.querySelectorAll('[data-pfind]').forEach(b => b.onclick = () => startFromPhoto(null, od, +b.dataset.pfind));
-  const todo = o.photos.filter(p => !p.analysis);
+  const todo = o.photos.filter(p => !p.analysis || (!p.analysis.error && (p.analysis.v || 1) < 2));
   if (todo.length && !od.analysing) { od.analysing = true; (async () => { for (const p of todo) { try { await analysePhoto(p); } catch (e) { p.analysis = { error: 'Analysis could not run: ' + e.message }; } } od.analysing = false; if (!od.isNew) await db.put('outfits', o); if (S.tab === 'outfit' && S.od === od) { const y = scrollY; await renderOutfit(); scrollTo(0, y); } })(); }
   $('#oname').oninput = e => o.name = e.target.value;
   $('#onotes').oninput = e => o.notes = e.target.value;
@@ -962,7 +976,7 @@ function itemCropSheet(ed) {
       x.fillStyle = 'rgba(46,42,37,.55)'; x.fillRect(0, 0, W, b); x.fillRect(0, b + d, W, H - b - d); x.fillRect(0, b, a, d); x.fillRect(a + c, b, W - a - c, d);
       x.strokeStyle = '#fff'; x.lineWidth = Math.max(2, W / 200); x.strokeRect(a, b, c, d); };
     draw();
-    const pt = e => { const b = cv.getBoundingClientRect(); return [Math.max(0, Math.min(W, (e.clientX - b.left) / b.width * W)), Math.max(0, Math.min(H, (e.clientY - b.top) / b.height * H))]; };
+    const pt = e => { const b = fitRect(cv); return [Math.max(0, Math.min(W, (e.clientX - b.left) / b.width * W)), Math.max(0, Math.min(H, (e.clientY - b.top) / b.height * H))]; };
     let down = false;
     cv.addEventListener('pointerdown', e => { const [px, py] = pt(e); r = { x0: px, y0: py, x1: px, y1: py }; down = true; cv.setPointerCapture(e.pointerId); draw(); });
     cv.addEventListener('pointermove', e => { if (!down) return; [r.x1, r.y1] = pt(e); draw(); });
@@ -975,7 +989,7 @@ function itemCropSheet(ed) {
       if (sw < 20 || sh < 20) { toast('That area is too small'); return; }
       const img = ML.canvas(sw, sh); img.getContext('2d').drawImage(ed.img, sx, sy, sw, sh, 0, 0, sw, sh);
       const m = new Float32Array(sw * sh); for (let y = 0; y < sh; y++) for (let xx = 0; xx < sw; xx++) m[y * sw + xx] = ed.mask ? ed.mask[(sy + y) * W + sx + xx] : 1;
-      ed.wbBase = ed.wbK = ed.adj = null; ed.img = img; ed.mask = m; ed.cut = ML.renderCutout(img, m);
+      snapshot(ed); ed.wbBase = ed.wbK = ed.adj = null; ed.img = img; ed.mask = m; ed.cut = ML.renderCutout(img, m);
       if (!ed.item.colours?.some(c => c.picked)) ed.item.colours = ML.coloursFromCutout(img, m);
       ed.status = 'Cropped. Tap Save to keep it.'; close(); renderEdit();
     };
@@ -1044,7 +1058,7 @@ async function cropSheet(o, i, done) {
       x.strokeStyle = '#fff'; x.lineWidth = Math.max(2, W / 200); x.strokeRect(c.x, c.y, w, c.h); };
     draw();
     let drag = null;
-    cv.addEventListener('pointerdown', e => { const r = cv.getBoundingClientRect(), k = W / r.width; drag = { px: e.clientX, py: e.clientY, x: c.x, y: c.y, k }; cv.setPointerCapture(e.pointerId); });
+    cv.addEventListener('pointerdown', e => { const r = fitRect(cv), k = W / r.width; drag = { px: e.clientX, py: e.clientY, x: c.x, y: c.y, k }; cv.setPointerCapture(e.pointerId); });
     cv.addEventListener('pointermove', e => { if (!drag) return; c.x = drag.x + (e.clientX - drag.px) * drag.k; c.y = drag.y + (e.clientY - drag.py) * drag.k; draw(); });
     const up = () => { drag = null; }; cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
     el.querySelector('#cropSz').oninput = e => { const cx = c.x + c.h * AR / 2, cy = c.y + c.h / 2; c.h = maxH * e.target.value / 100; c.x = cx - c.h * AR / 2; c.y = cy - c.h / 2; draw(); };
@@ -1244,7 +1258,7 @@ async function renderTryon() {
   draw();
   // Touch: drag to move the piece under your finger, pinch to resize it.
   const cv = $('#tcv'), pts = new Map(); let start = null;
-  const toCv = e => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * cv.width / r.width, y: (e.clientY - r.top) * cv.height / r.height }; };
+  const toCv = e => { const r = fitRect(cv); return { x: (e.clientX - r.left) * cv.width / r.width, y: (e.clientY - r.top) * cv.height / r.height }; };
   const name = id => { const it = M.get(id); return (it?.name || it?.kind || CATNAME[it?.realCat || it?.category] || 'piece').toLowerCase(); };
   const snap = () => { const a = adjs()[sel] || { dx: 0, dy: 0, s: 1 }; const ps = [...pts.values()]; start = { a: { ...a }, p: ps.map(q => ({ ...q })), d: ps.length > 1 ? Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y) : 0 }; };
   cv.addEventListener('pointerdown', e => {
@@ -1335,7 +1349,7 @@ async function renderFromPhoto() {
   });
   cv.onclick = e => {
     if (!fp.found || fp.found.error && !fp.found.lab) return;
-    const r = cv.getBoundingClientRect(), c = pieceAt(im, fp.found, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+    const r = fitRect(cv), c = pieceAt(im, fp.found, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
     if (!c) { toast('Couldn\'t outline that spot; try the middle of the piece'); return; }
     const card = { ...c, id: uid(), sel: new Set() }; card.matches = matchesFor(card);
     fp.cards.push(card); const y = scrollY; renderFromPhoto().then(() => scrollTo(0, y));
@@ -1615,10 +1629,12 @@ function mirrorGuide() {
 // ---------- Add / edit item ----------
 async function startAdd() {
   sheet(`<h2>Add clothes</h2><div style="display:grid;gap:10px"><button class="btn pri" id="aCam">Take a photo</button><button class="btn" id="aGal">Choose from gallery (several at once is fine)</button><button class="btn" id="aMir">🪞 From a mirror photo of me wearing it</button></div>
+    <h2 style="margin-top:16px">Add an outfit</h2><div style="display:grid;gap:10px"><button class="btn" id="aOut">👗 Outfit from a mirror photo</button></div>
     <p class="small" style="margin-top:12px">Tip: a hanger against a plain wall or door gives the cleanest cutout.</p>`, (el, close) => {
     el.querySelector('#aCam').onclick = async () => { close(); const f = await pick('#camIn'); if (f.length) { S.queue = f; nextInQueue(); } };
     el.querySelector('#aGal').onclick = async () => { close(); const f = await pick('#galIn'); if (f.length) { S.queue = f; S.qTotal = f.length; nextInQueue(); } };
     el.querySelector('#aMir').onclick = () => { close(); mirrorGuide(); };
+    el.querySelector('#aOut').onclick = async () => { close(); const [f] = await pickPhoto('Outfit from a mirror photo'); if (f) startFromPhoto(f); };
   });
   ML.warmUp().catch(() => {});
 }
@@ -1760,20 +1776,25 @@ function renderEdit(keepStage) {
   const stage = keepStage && $('#stage');
   const html = `
     <div id="stageWrap" class="${ed.mode || ed.adjOpen ? 'pinned' : ''}"></div>
-    <div class="tools">
+    ${ed.editingAlt ? `<div class="card nudge altedit"><div class="grow"><b>Editing the second photo</b><p class="small">${esc(KIND[ed.altKind] || '')} version. Your changes apply to this photo only.</p></div><button class="btn sm pri" id="altDone">Done</button></div>` : ''}
+    <div class="toolrow"><span class="toollbl">Photo</span><div class="tools">
       <button class="chip ${ed.mode === 'erase' ? 'on' : ''}" data-mode="erase">Erase</button>
       <button class="chip ${ed.mode === 'restore' ? 'on' : ''}" data-mode="restore">Restore</button>
       ${ed.img ? `<button class="chip" id="cropItem">Crop</button><button class="chip" id="rotItem">Rotate</button>` : ''}
+      ${ed.hist?.length ? `<button class="chip" id="edUndo">↶ Undo</button>` : ''}
+      ${ed.img ? `<button class="chip ghostchip" id="moreTools">${S.moreTools ? 'Less ▴' : 'More ▾'}</button>` : ''}
+      ${S.moreTools && ed.img ? `<span class="toolsmore">
+        <button class="chip" id="redo">Redo cutout</button>
+        ${it.category ? `<button class="chip" id="readTags">Read tags from photo</button>` : ''}
+        ${!ed.isNew && !ed.editingAlt ? `<button class="chip" id="newPhoto">New photo</button>` : ''}</span>` : ''}
+    </div></div>
+    <div class="toolrow"><span class="toollbl">Colour</span><div class="tools">
       <button class="chip ${ed.mode === 'pick' ? 'on' : ''}" data-mode="pick">Pick a colour</button>
+      ${ed.img ? `<button class="chip ${ed.mode === 'wb' ? 'on' : ''}" data-mode="wb">Fix colour</button>
+      <button class="chip ${ed.adjOpen ? 'on' : ''}" id="adjOpen">Adjust</button>
+      ${!ed.autoFix && !ed.rawImg ? '<button class="chip" id="autoCol">Auto colour</button>' : ''}` : ''}
       ${ed.oldColours ? `<button class="chip" id="keepCols">Keep my old colours</button>` : ''}
-      <button class="chip ghostchip" id="moreTools">${S.moreTools || ed.mode === 'wb' ? 'Less ▴' : 'More ▾'}</button>
-      ${S.moreTools || ed.mode === 'wb' ? `<span class="toolsmore">
-        ${ed.img ? `<button class="chip ${ed.mode === 'wb' ? 'on' : ''}" data-mode="wb">Fix colour</button>${!ed.autoFix && !ed.rawImg ? '<button class="chip" id="autoCol">Auto colour</button>' : ''}` : ''}
-        ${ed.img ? `<button class="chip" id="redo">Redo cutout</button>` : ''}
-        ${ed.img ? `<button class="chip ${ed.adjOpen ? 'on' : ''}" id="adjOpen">Adjust colour</button>` : ''}
-        ${ed.img && it.category ? `<button class="chip" id="readTags">Read tags from photo</button>` : ''}
-        ${!ed.isNew ? `<button class="chip" id="newPhoto">New photo</button>` : ''}</span>` : ''}
-    </div>
+    </div></div>
     ${adjustHTML(ed)}
     <div class="status" id="edStatus">${esc(ed.status)}</div>
     ${ed.img && ed.autoFix ? `<p class="small autofix">✓ Colours corrected for the lighting <button class="btn sm ghost" id="undoAuto">Undo</button></p>` : ed.img && ed.autoFix === false && ed.rawImg ? `<p class="small autofix">Lighting correction off <button class="btn sm ghost" id="redoAuto">Turn back on</button></p>` : ''}
@@ -1835,30 +1856,34 @@ function renderEdit(keepStage) {
   }));
   $('#keepCols') && ($('#keepCols').onclick = () => { it.colours = ed.oldColours; ed.oldColours = null; renderEdit(true); toast('Kept your earlier colours'); });
   $('#cropItem') && ($('#cropItem').onclick = () => itemCropSheet(ed));
-  $('#moreTools') && ($('#moreTools').onclick = () => { S.moreTools = !(S.moreTools || ed.mode === 'wb'); if (!S.moreTools && ed.mode === 'wb') ed.mode = null; renderEdit(true); });
+  $('#moreTools') && ($('#moreTools').onclick = () => { S.moreTools = !S.moreTools; renderEdit(true); });
   view.querySelectorAll('[data-brush]').forEach(b => b.onclick = () => { S.brush = b.dataset.brush; renderEdit(true); });
   $('#smartEdge') && ($('#smartEdge').onclick = () => { S.smartEdge = S.smartEdge === false; renderEdit(true); });
   bindItemPhotos(ed);
-  const swapImg = on => { ed.wbBase = ed.wbK = ed.adj = null; const t = ed.img; ed.img = ed.rawImg; ed.rawImg = t; ed.autoFix = on; ed.cut = ML.renderCutout(ed.img, ed.mask); if (!it.colours?.some(c => c.picked)) it.colours = ML.coloursFromCutout(ed.img, ed.mask); renderEdit(); };
+  const swapImg = on => { snapshot(ed); ed.wbBase = ed.wbK = ed.adj = null; const t = ed.img; ed.img = ed.rawImg; ed.rawImg = t; ed.autoFix = on; ed.cut = ML.renderCutout(ed.img, ed.mask); if (!it.colours?.some(c => c.picked)) it.colours = ML.coloursFromCutout(ed.img, ed.mask); renderEdit(); };
   $('#undoAuto') && ($('#undoAuto').onclick = () => swapImg(false));
   $('#redoAuto') && ($('#redoAuto').onclick = () => swapImg(true));
-  $('#autoCol') && ($('#autoCol').onclick = () => { ed.wbBase = ed.wbK = ed.adj = null; const g = ML.autoGains(ed.img, ed.mask); if (!g) { toast('No white or light-grey background to correct from. Try Fix colour on something white.'); return; } ed.rawImg = ed.img; ed.img = ML.applyGains(ed.img, g); ed.autoFix = true; ed.cut = ML.renderCutout(ed.img, ed.mask); if (!it.colours?.some(c => c.picked)) it.colours = ML.coloursFromCutout(ed.img, ed.mask); ed.status = 'Colours corrected. Tap Save to keep it.'; renderEdit(); });
+  $('#autoCol') && ($('#autoCol').onclick = () => { snapshot(ed); ed.wbBase = ed.wbK = ed.adj = null; const g = ML.autoGains(ed.img, ed.mask); if (!g) { toast('No white or light-grey background to correct from. Try Fix colour on something white.'); return; } ed.rawImg = ed.img; ed.img = ML.applyGains(ed.img, g); ed.autoFix = true; ed.cut = ML.renderCutout(ed.img, ed.mask); if (!it.colours?.some(c => c.picked)) it.colours = ML.coloursFromCutout(ed.img, ed.mask); ed.status = 'Colours corrected. Tap Save to keep it.'; renderEdit(); });
   $('#rotItem') && ($('#rotItem').onclick = () => rotateSheet(ed.cut || ed.img, (turns, fine) => {
-    ed.wbBase = ed.wbK = ed.adj = null; const W = ed.img.width, H = ed.img.height; ed.mask = ed.mask ? rotateMask(ed.mask, W, H, turns, fine) : null; ed.img = rotateCanvas(ed.img, turns, fine);
+    snapshot(ed); ed.wbBase = ed.wbK = ed.adj = null; const W = ed.img.width, H = ed.img.height; ed.mask = ed.mask ? rotateMask(ed.mask, W, H, turns, fine) : null; ed.img = rotateCanvas(ed.img, turns, fine);
     if (!ed.mask) ed.mask = new Float32Array(ed.img.width * ed.img.height).fill(1);
     ed.cut = ML.renderCutout(ed.img, ed.mask); ed.status = 'Rotated. Tap Save to keep it.'; renderEdit();
   }));
   view.querySelectorAll('[data-adj]').forEach(s => {
     let raf = 0;
+    s.onpointerdown = () => snapshot(ed);
     s.oninput = () => { (ed.adj ||= { b: 0, w: 0, t: 0, s: 0 })[s.dataset.adj] = +s.value; if (!raf) raf = requestAnimationFrame(() => { raf = 0; redoWB(ed, true); drawStage(); }); };
     s.onchange = () => { redoWB(ed); const y = scrollY; renderEdit(true); scrollTo(0, y); drawStage(); };
   });
   $('#adjX') && ($('#adjX').onclick = () => { ed.adjOpen = false; const y = scrollY; renderEdit(true); scrollTo(0, y); });
-  $('#adjReset') && ($('#adjReset').onclick = () => { ed.adj = { b: 0, w: 0, t: 0, s: 0 }; redoWB(ed); const y = scrollY; renderEdit(true); scrollTo(0, y); drawStage(); });
-  $('#wbUndo') && ($('#wbUndo').onclick = () => { ed.img = ed.wbBase; ed.cut = ML.renderCutout(ed.img, ed.mask); if (!it.colours?.some(c => c.picked)) it.colours = ML.coloursFromCutout(ed.img, ed.mask); ed.wbK = null; ed.wbBase = null; ed.adj = null; ed.adjOpen = false; ed.status = 'Colour changes undone.'; renderEdit(true); drawStage(); });
+  $('#adjReset') && ($('#adjReset').onclick = () => { snapshot(ed); ed.adj = { b: 0, w: 0, t: 0, s: 0 }; redoWB(ed); const y = scrollY; renderEdit(true); scrollTo(0, y); drawStage(); });
+  $('#wbUndo') && ($('#wbUndo').onclick = () => { snapshot(ed); ed.img = ed.wbBase; ed.cut = ML.renderCutout(ed.img, ed.mask); if (!it.colours?.some(c => c.picked)) it.colours = ML.coloursFromCutout(ed.img, ed.mask); ed.wbK = null; ed.wbBase = null; ed.adj = null; ed.adjOpen = false; ed.status = 'Colour changes undone.'; renderEdit(true); drawStage(); });
   $('#adjOpen') && ($('#adjOpen').onclick = () => { ed.wbBase ||= ed.img; ed.adjOpen = !ed.adjOpen; renderEdit(true); });
+  $('#edUndo') && ($('#edUndo').onclick = () => undoEdit(ed));
+  $('#altDone') && ($('#altDone').onclick = () => endAltEdit(ed));
+  $('#altEdit') && ($('#altEdit').onclick = () => startAltEdit(ed));
   $('#readTags') && ($('#readTags').onclick = () => readTagsSheet(ed));
-  $('#redo') && ($('#redo').onclick = async () => { ed.status = 'Removing background…'; renderEditStatus(); try { ed.mask = await ML.removeBackground(ed.img); ed.cut = ML.renderCutout(ed.img, ed.mask); it.colours = ML.coloursFromCutout(ed.img, ed.mask); ed.status = ''; } catch (e) { ed.status = 'Could not run: ' + e.message; } renderEdit(true); drawStage(); });
+  $('#redo') && ($('#redo').onclick = async () => { snapshot(ed); ed.status = 'Removing background…'; renderEditStatus(); try { ed.mask = await ML.removeBackground(ed.img); ed.cut = ML.renderCutout(ed.img, ed.mask); it.colours = ML.coloursFromCutout(ed.img, ed.mask); ed.status = ''; } catch (e) { ed.status = 'Could not run: ' + e.message; } renderEdit(true); drawStage(); });
   $('#copyLast') && ($('#copyLast').onclick = () => { const lt = ed.lastTags; for (const k of ['warmth', 'dress', 'seasons', 'occasions', 'fabric', 'pattern', 'fit', 'extras']) if (lt[k] != null) it[k] = structuredClone(lt[k]);
     // Layering tags describe one piece, so they don't carry over.
     it.extras = (it.extras || []).filter(e => !e.startsWith('Layering piece') && !e.startsWith('Base layer')); upgrade(it); renderEdit(true); toast('Copied tags from the last item'); });
@@ -1897,7 +1922,7 @@ function dropper(cv, getImg, onPick, { active = () => true, pxRadius = 2 } = {})
   let loupe = null, down = false, last = null;
   cv.style.touchAction = 'none';
   const L = 150, ZOOM = 6;
-  const geo = e => { const r = cv.getBoundingClientRect(); return { r, fx: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), fy: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) }; };
+  const geo = e => { const r = fitRect(cv); return { r, fx: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), fy: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) }; };
   const show = e => {
     const img = getImg(); if (!img) return;
     const { r, fx, fy } = geo(e), k = img.width / r.width;   // image px per screen px
@@ -1928,7 +1953,7 @@ function dropper(cv, getImg, onPick, { active = () => true, pxRadius = 2 } = {})
 
 function bindStage() {
   const cv = $('#cv'); let down = false;
-  const pos = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; };
+  const pos = e => { const r = fitRect(cv); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; };
   // Edge-hugging brush: only pixels close in colour to where the stroke started, and joined to the brush centre,
   // are changed, so a stroke on the background stops at the garment's edge (and the other way for restore).
   let ref = null, lab = null, raf = 0;
@@ -1954,7 +1979,7 @@ function bindStage() {
     const ed = S.ed; if (!ed?.img || !ed.mode) return;
     const [fx, fy] = pos(e);
     if (ed.mode === 'pick' || ed.mode === 'wb') return;
-    down = true; cv.setPointerCapture(e.pointerId);
+    down = true; cv.setPointerCapture(e.pointerId); snapshot(ed);
     if (S.smartEdge !== false) { lab = labOf(ed); ref = sampleRef(ed, Math.round(fx * ed.img.width), Math.round(fy * ed.img.height)); } else ref = null;
     paint(fx, fy);
   });
@@ -1970,8 +1995,44 @@ function bindStage() {
     ed.pickTarget = null; renderEdit(true); toast(t != null ? 'Colour replaced' : 'Colour added', 1400);
   }, { active: () => S.ed?.mode === 'pick' || S.ed?.mode === 'wb', pxRadius: 3 });
 }
+// ---------- Undo for photo edits, and editing the second photo ----------
+function snapshot(ed) {
+  if (!ed?.img) return;
+  (ed.hist ||= []).push({ img: ed.img, mask: ed.mask?.slice(), colours: structuredClone(ed.item.colours || []), wbBase: ed.wbBase, wbK: ed.wbK, adj: ed.adj && { ...ed.adj }, autoFix: ed.autoFix, rawImg: ed.rawImg });
+  if (ed.hist.length > 10) ed.hist.shift();
+}
+function undoEdit(ed) {
+  const h = ed.hist?.pop(); if (!h) return;
+  Object.assign(ed, { img: h.img, mask: h.mask, wbBase: h.wbBase, wbK: h.wbK, adj: h.adj, autoFix: h.autoFix, rawImg: h.rawImg });
+  ed.item.colours = h.colours; ed.cut = ML.renderCutout(ed.img, ed.mask); ed.mode = null; ed.status = 'Undone.';
+  const y = scrollY; renderEdit(); scrollTo(0, y);
+}
+async function loadAlt(ed) {
+  if (ed.alt) return ed.alt;
+  const it = ed.item, [o, m] = await Promise.all([db.get('images', it.id + '_alt_orig'), db.get('images', it.id + '_alt_mask')]); if (!o) return null;
+  const img = await ML.loadImage(o, 1024), mc = ML.canvas(img.width, img.height), mx = mc.getContext('2d', { willReadFrequently: true }); const mask = new Float32Array(img.width * img.height).fill(1);
+  if (m) { mx.drawImage(await ML.loadImage(m, 1024), 0, 0, img.width, img.height); const d = mx.getImageData(0, 0, img.width, img.height).data; for (let p = 0; p < mask.length; p++) mask[p] = d[p * 4] / 255; }
+  return { img, mask, cut: ML.renderCutout(img, mask), kind: it.alt.kind };
+}
+async function startAltEdit(ed) {
+  const alt = await loadAlt(ed); if (!alt) { toast('Could not open the second photo'); return; }
+  ed.mainHold = { img: ed.img, mask: ed.mask, cut: ed.cut, colours: structuredClone(ed.item.colours || []), hist: ed.hist, wbBase: ed.wbBase, wbK: ed.wbK, adj: ed.adj, autoFix: ed.autoFix, rawImg: ed.rawImg, oldColours: ed.oldColours, sugg: ed.sugg };
+  Object.assign(ed, { img: alt.img, mask: alt.mask, cut: alt.cut, hist: [], wbBase: null, wbK: null, adj: null, adjOpen: false, autoFix: null, rawImg: null, oldColours: null, mode: null, editingAlt: true, altKind: alt.kind });
+  ed.item.colours = ML.coloursFromCutout(ed.img, ed.mask);
+  ed.status = ''; scrollTo(0, 0); renderEdit();
+}
+function endAltEdit(ed, quiet = false) {
+  if (!ed.editingAlt || !ed.mainHold) return;
+  const h = ed.mainHold;
+  ed.alt = { img: ed.img, mask: ed.mask, cut: ML.renderCutout(ed.img, ed.mask), kind: ed.altKind }; ed.altRemoved = false;
+  Object.assign(ed, { img: h.img, mask: h.mask, cut: h.cut, hist: h.hist, wbBase: h.wbBase, wbK: h.wbK, adj: h.adj, autoFix: h.autoFix, rawImg: h.rawImg, oldColours: h.oldColours, sugg: h.sugg, adjOpen: false, mode: null, editingAlt: false, mainHold: null });
+  ed.item.colours = h.colours;
+  if (!quiet) { ed.status = 'Second photo updated. Tap Save to keep it.'; renderEdit(); }
+}
+
 // White balance: make the tapped spot neutral, and correct the whole photo the same way.
 function fixWhite(ed, hex) {
+  snapshot(ed);
   const [r, g, b] = [1, 3, 5].map(k => parseInt(hex.slice(k, k + 2), 16));
   const m = (r + g + b) / 3; if (m < 40) { toast('That spot is too dark; pick something white or light grey'); return; }
   // Make the spot neutral at its own brightness, then lift gently: a grey wall in shade isn't white, so no forcing it to white.
@@ -2001,6 +2062,7 @@ function adjustHTML(ed) {
 
 async function saveItem(next) {
   const ed = S.ed, it = ed.item;
+  if (ed.editingAlt) endAltEdit(ed, true);
   if (!it.category) { toast('Pick a type first'); return; }
   if (ed.isNew && !ed.dupOk) { const sim = similarOwned(it); if (sim.length) { const urls = await Promise.all(sim.slice(0, 3).map(s => imgURL(s.id + '_thumb')));
     sheet(`<h2>Already have one like this?</h2><p class="small">You own ${sim.length === 1 ? 'a piece' : sim.length + ' pieces'} of the same kind in nearly the same colour:</p><div class="row" style="gap:8px;margin:10px 0">${urls.map(u => `<img src="${u}" alt="" style="width:86px;height:110px;object-fit:contain;background:var(--tilebg);border-radius:12px">`).join('')}</div>
@@ -2079,7 +2141,7 @@ async function renderMe() {
     <div class="card"><details class="tip"><summary>ⓘ How this works</summary><p class="small">Everything lives only on this phone. Save a backup file now and then (photos included), and keep it somewhere safe. Restoring replaces what's here.</p></details>
       ${inFrame ? `<p class="small" style="color:var(--mixed)">This test preview can't save files. Backup and restore work in the installed version.</p>` : ''}
       <div class="row"><button class="btn" id="bkSave">Save backup file</button><button class="btn" id="bkLoad">Restore from file</button></div>
-      <p class="small" id="storeInfo"></p><p class="small">App version 49</p></div>
+      <p class="small" id="storeInfo"></p><p class="small">App version 52</p></div>
     <h2>Item colours</h2>
     <div class="card"><p class="small">Re-read the colours of every item with the newer colour reading and lighting correction. Colours you picked yourself with the dropper are kept.</p><button class="btn" id="rereadAll">Re-read all item colours</button><p class="small" id="rereadInfo"></p></div>
 

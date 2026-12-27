@@ -156,15 +156,22 @@ export function autoGains(img, mask) {
   for (let p = 0; p < W * H; p += step) if (!mask || mask[p] < 0.2) ys.push([0.3 * d[p * 4] + 0.59 * d[p * 4 + 1] + 0.11 * d[p * 4 + 2], p]);
   if (ys.length < 300) return null;
   ys.sort((a, b) => b[0] - a[0]);
+  const mean = list => { const r = [0, 0, 0]; for (const [, p] of list) for (let k = 0; k < 3; k++) r[k] += d[p * 4 + k]; return r.map(v => v / list.length); };
+  const finish = (ref, target, cap, maxTint) => {
+    const g = ref.map(v => target / Math.max(v, 1));
+    const gm = (g[0] + g[1] + g[2]) / 3; if (gm > cap) g.forEach((v, k) => g[k] = v * cap / gm);
+    const lo = Math.min(...g), hi = Math.max(...g); if (hi / lo > maxTint) return null;
+    if (Math.abs(g[0] - 1) < 0.04 && Math.abs(g[1] - 1) < 0.04 && Math.abs(g[2] - 1) < 0.04) return null;
+    return g;
+  };
+  // 1) The brightest part of the background, if it's a white or light grey (a wall, door, sheet).
   const top = ys.slice(Math.floor(ys.length * 0.005), Math.max(20, Math.floor(ys.length * 0.04)));
-  const ref = [0, 0, 0]; for (const [, p] of top) for (let k = 0; k < 3; k++) ref[k] += d[p * 4 + k]; ref.forEach((v, k) => ref[k] = v / top.length);
-  const lab = rgbToLab(...ref.map(Math.round)), C = Math.hypot(lab[1], lab[2]);
-  if (lab[0] < 35 || C > 30) return null;                  // too dark or too colourful to be a white
-  const target = 228, g = ref.map(v => target / Math.max(v, 1));
-  const gm = (g[0] + g[1] + g[2]) / 3; if (gm > 1.35) g.forEach((v, k) => g[k] = v * 1.35 / gm); // don't over-brighten a dim grey
-  const lo = Math.min(...g), hi = Math.max(...g); if (hi / lo > 1.5) return null; // a strongly tinted background, not a white
-  if (Math.abs(g[0] - 1) < 0.05 && Math.abs(g[1] - 1) < 0.05 && Math.abs(g[2] - 1) < 0.05) return null;
-  return g;
+  const ref = mean(top), lab = rgbToLab(...ref.map(Math.round)), C = Math.hypot(lab[1], lab[2]);
+  if (lab[0] >= 35 && C <= 38) { const g = finish(ref, 228, 1.35, 1.8); if (g) return g; }
+  // 2) Otherwise the background as a whole, if it's close to grey: neutralise its colour cast without brightening much.
+  const mid = ys.slice(Math.floor(ys.length * 0.2), Math.floor(ys.length * 0.8)), mref = mean(mid), mlab = rgbToLab(...mref.map(Math.round)), mC = Math.hypot(mlab[1], mlab[2]);
+  if (mlab[0] >= 25 && mC <= 26) { const avg = (mref[0] + mref[1] + mref[2]) / 3; return finish(mref, Math.min(avg * 1.12, 215), 1.2, 1.6); }
+  return null;
 }
 export function applyGains(img, g) {
   const c = canvas(img.width, img.height), x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0);

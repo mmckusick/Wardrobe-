@@ -301,3 +301,22 @@ details.fold[open]>summary .ctxchg{transform:rotate(180deg)}
 .adjs{display:flex;align-items:center;gap:8px}
 .adjs input{flex:1}
 .adjs .small{min-width:52px;text-align:center}
+
+/* v50: three taller outfit tiles per row */
+.ogrid{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.otile{padding:4px;border-radius:14px}
+.otile .collage,.otile .collage.cg,.otile .lpic,.otile .lbase .collage{height:auto;aspect-ratio:2/3}
+.otile .collage .cover{height:100%;aspect-ratio:auto;object-position:50% 30%}
+.otile .lpic img.lbph{object-position:50% 30%}
+.otile .ometa{font-size:11.5px;gap:4px;margin-top:4px}
+.otile .ometa b{font-size:15px}
+.otile .ometa .grow{overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.otile .collage .pcs.st .ste{flex:1.3}
+.otile .lpic .lbase .collage{height:100%;aspect-ratio:auto}
+
+.hback{all:unset;cursor:pointer;font-size:34px;line-height:1;padding:0 8px 4px 0;color:var(--ink)}
+.hback[hidden]{display:none}
+.toolrow{display:flex;align-items:flex-start;gap:8px;margin:6px 0}
+.toollbl{font-size:12px;font-weight:600;color:var(--muted,#7a6f62);width:46px;padding-top:9px;flex:none}
+.toolrow .tools{flex:1;margin:0}
+.altedit{margin:8px 0}
