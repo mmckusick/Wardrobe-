@@ -406,8 +406,8 @@ export const BOTTOMS = new Set(['pants', 'skirt']);
 export const festOnly = p => (p?.extras || []).includes('Festival only');
 const fest = p => (p?.extras || []).some(e => e === 'Festival' || e === 'Festival only');
 export const festOK = () => true; // festival-only pieces can pair with anything; where they appear is set by the occasion (festOcc)
-// Festival-only pieces show up only for festival or dress-up occasions (and when the occasion is set to Any).
-export const festOcc = occ => occ === ANY || /festival|dress[- ]?up|costume|rave/i.test(occ || '');
+// Festival-only pieces show up only for festival or dress-up occasions.
+export const festOcc = occ => /festival|dress[- ]?up|costume|rave/i.test(occ || '');
 export const oneBottom = ps => ps.filter(p => p && BOTTOMS.has(p.category)).length <= 1;
 // One top per outfit: a sweater is a main piece like any top. Only cardigans and pieces tagged as layering go over.
 export const TOPS = new Set(['top', 'sweater']);

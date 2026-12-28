@@ -342,7 +342,8 @@ const tryKey = it => !it ? null : (it.mainKind === 'worn' || it.alt?.kind !== 'w
 // evening, warm and cool weather) and keep the best distinct sets of extras it doesn't have yet.
 async function lookIdeasHTML(o) {
   const M = byId(), bp = o.base.map(id => M.get(id)).filter(Boolean); if (bp.length !== o.base.length) return '';
-  const occs = [...new Set([...(o.occasions || []), todayCtx().occ, 'Evening out', 'Daytime out'].filter(x => x && x !== OF.ANY && S.meta.occasions.includes(x)))].slice(0, 3);
+  const festBase = bp.some(OF.festOnly) || (o.occasions || []).some(OF.festOcc);
+  const occs = festBase ? S.meta.occasions.filter(OF.festOcc).slice(0, 3) : [...new Set([...(o.occasions || []), todayCtx().occ, 'Evening out', 'Daytime out'].filter(x => x && x !== OF.ANY && S.meta.occasions.includes(x) && !OF.festOcc(x)))].slice(0, 3);
   const temps = [...new Set([...(o.weather?.length ? o.weather : [1, 3])])].slice(0, 3);
   const known = new Set(looksOf(o).map(extrasSig)), seen = new Set(), ideas = [], gaps = { shoes: [], layer: [] };
   for (const occ of occs) for (const t of temps) {
@@ -365,12 +366,12 @@ async function lookIdeasHTML(o) {
     : gaps.layer.length ? `Nothing in your closet layers over this outfit for cool days. A cardigan or jacket in ${bestNeutral('cardigan')} would.` : '';
   const hintHTML = hint ? `<p class="small hintline">💡 ${esc(hint)}</p>` : '';
   if (!ideas.length) return `<div class="tagrow"><label>Ideas for a styled look</label><p class="small">No new ideas right now. Add shoes, layers or jewellery to your closet, or tag them for this outfit's occasions.</p>${hintHTML}</div>`;
-  const cards = await Promise.all(ideas.map(async (x, i) => `<div class="card idea"><div class="row"><b class="grow">For ${esc(x.label)}</b><b class="${klass(x.score)}">${x.score}</b></div>
+  const cards = await Promise.all(ideas.map(async (x, i) => `<div class="card idea"><div class="row"><span class="grow small"><b>${esc(x.label)}</b></span><b class="${klass(x.score)}">${x.score}</b></div>
     ${await lookPic(o, x.added.map(p => p.id))}
-    <p class="small">${esc(x.added.map(p => p.name ? p.name.toLowerCase() : `${p.colours?.[0]?.hex ? colourName(hexToLab(p.colours[0].hex)) + ' ' : ''}${(p.kind || CATNAME[p.realCat || p.category] || p.category).toLowerCase()}`).join(', '))}</p>
-    ${x.notes.length ? `<p class="small">${esc(x.notes.slice(0, 2).join(' · '))}</p>` : ''}
-    <div class="row"><button class="btn sm pri" data-idea="${i}" data-act="save">Save as styled look</button><button class="btn sm" data-idea="${i}" data-act="try">Try these extras</button></div></div>`));
-  return `<div class="tagrow"><label>Ideas for a styled look <span class="small">· picked for its occasions and weather, using your palette, colour pairings and what you rate highly</span></label>${cards.join('')}${hintHTML}</div>`;
+    <p class="small">+ ${esc(x.added.map(p => p.name ? p.name.toLowerCase() : `${p.colours?.[0]?.hex ? colourName(hexToLab(p.colours[0].hex)) + ' ' : ''}${(p.kind || CATNAME[p.realCat || p.category] || p.category).toLowerCase()}`).join(', '))}</p>
+    ${x.notes.length ? `<p class="small">${esc(x.notes[0])}</p>` : ''}
+    <div class="ideabtns"><button class="btn sm pri" data-idea="${i}" data-act="save">Save as look</button><button class="btn sm" data-idea="${i}" data-act="try">Try extras</button></div></div>`));
+  return `<div class="tagrow"><label>Ideas for a styled look <span class="small">· picked for its occasions and weather, using your palette, colour pairings and what you rate highly</span></label><div class="ideagrid">${cards.join('')}</div>${hintHTML}</div>`;
 }
 
 // First steps for a new or restored closet: palette, a few pieces, then outfits. Hides itself once done.
@@ -1029,15 +1030,38 @@ function rotateSheet(src, onApply) {
     el.querySelector('#rtS').onclick = async () => { close(); if (((turns % 4) + 4) % 4 || fine) await onApply(turns, fine); };
   });
 }
+// Keep the version before an edit so it can be undone (one step back).
+function keepPrev(p, key) {
+  if (p.prevKey) { db.del('images', p.prevKey).catch(() => {}); dropURL(p.prevKey); }
+  p.prevKey = p.key; dropURL(p.key); p.key = key; delete p.analysis;
+}
+function dropCover(o, i) { if ((o.cover || 0) === i && o.coverKey) { db.del('images', o.coverKey).catch(() => {}); dropURL(o.coverKey); delete o.coverKey; } }
+// Brightness, warmth, tint and colour strength for an outfit photo, with a live preview.
+async function photoColourSheet(o, i, done) {
+  const p = o.photos[i], b = await db.get('images', p.key); if (!b) return;
+  const full = await ML.loadImage(b, 1600), sm = await ML.loadImage(b, 600), a = { b: 0, w: 0, t: 0, s: 0 };
+  const gains = () => { const f = 1 + a.b / 100; return [f * (1 + a.w / 150), f * (1 - a.t / 150), f * (1 - a.w / 150)]; };
+  sheet(`<h2>Adjust colour</h2><canvas id="pcv" style="width:100%;max-height:42vh;object-fit:contain;border-radius:12px"></canvas>
+    ${ADJ.map(([k, n, lo, hi, mn, mx]) => `<div class="adjrow"><label for="pa_${k}">${n}</label><div class="adjs"><span class="small">${lo}</span><input type="range" id="pa_${k}" data-pa="${k}" min="${mn}" max="${mx}" step="2" value="0"><span class="small">${hi}</span></div></div>`).join('')}
+    <div class="row" style="margin-top:12px"><span class="grow"></span><button class="btn" id="paC">Cancel</button><button class="btn pri" id="paS">Save</button></div>`, (el, close) => {
+    const cv = el.querySelector('#pcv'); cv.width = sm.width; cv.height = sm.height;
+    const draw = () => cv.getContext('2d').drawImage(ML.applyAdjust(sm, gains(), 1 + a.s / 100), 0, 0); draw();
+    let raf = 0; el.querySelectorAll('[data-pa]').forEach(s => s.oninput = () => { a[s.dataset.pa] = +s.value; if (!raf) raf = requestAnimationFrame(() => { raf = 0; draw(); }); });
+    el.querySelector('#paC').onclick = close;
+    el.querySelector('#paS').onclick = async () => {
+      const key = 'op_' + uid(); await db.put('images', await ML.toBlob(ML.applyAdjust(full, gains(), 1 + a.s / 100), 'image/jpeg', 0.9), key);
+      keepPrev(p, key); dropCover(o, i); close(); toast('Saved', 1200); done?.();
+    };
+  });
+}
 // Rotate one of an outfit's photos in place. Its body check and crop are redone afterwards.
 async function rotateOutfitPhoto(o, i, done) {
   const p = o.photos[i], b = await db.get('images', p.key); if (!b) return;
   const im = await ML.loadImage(b, 1600);
   rotateSheet(im, async (turns, fine) => {
     const r = rotateCanvas(im, turns, fine), key = 'op_' + uid();
-    await db.put('images', await ML.toBlob(r, 'image/jpeg', 0.88), key); db.del('images', p.key).catch(() => {}); dropURL(p.key);
-    p.key = key; delete p.analysis; delete p.crop;
-    if ((o.cover || 0) === i && o.coverKey) { db.del('images', o.coverKey).catch(() => {}); dropURL(o.coverKey); delete o.coverKey; }
+    await db.put('images', await ML.toBlob(r, 'image/jpeg', 0.88), key); keepPrev(p, key); delete p.crop;
+    dropCover(o, i);
     if (!S.od?.isNew && S.outfits.some(x => x.id === o.id)) await db.put('outfits', o);
     toast('Rotated', 1200); done?.();
   });
@@ -1082,6 +1106,7 @@ async function renderPhoto() {
   $('#title').textContent = 'Photo check';
   const a = p.analysis;
   view.innerHTML = `<div class="imgwrap"><canvas id="phc"></canvas></div>
+    <div class="toolrow"><span class="toollbl">Photo</span><div class="tools"><button class="chip" id="peRot">Rotate</button><button class="chip" id="peCrop">Frame</button><button class="chip" id="peCol">Adjust colour</button>${p.prevKey ? '<button class="chip" id="peUndo">↶ Undo</button>' : ''}</div></div>
     <div style="margin-top:8px">${rate10('r', p.rating)}</div>
     <div class="tagrow"><label>Hair in this photo</label><div class="chips">${hairOpts().map(h => `<button class="chip ${(p.hair || pv.o.hair) === h ? 'on' : ''}" data-ph="${esc(h)}">${esc(h)}</button>`).join('')}</div></div>
     ${!a ? '<p class="status">Analysing…</p>' : a.error ? `<p class="card">${esc(a.error)}</p>` : `
@@ -1094,6 +1119,11 @@ async function renderPhoto() {
     <div class="row"><button class="btn" id="rerun">Run again</button></div>`;
   view.querySelectorAll('[data-r]').forEach(b => b.onclick = async () => { p.rating = +b.dataset.r; S.model = null; await db.put('outfits', pv.o); const i = S.outfits.findIndex(x => x.id === pv.o.id); if (i >= 0) S.outfits[i] = pv.o; renderPhoto(); });
   view.querySelectorAll('[data-ph]').forEach(b => b.onclick = async () => { p.hair = (p.hair || pv.o.hair) === b.dataset.ph ? null : b.dataset.ph; S.model = null; await db.put('outfits', pv.o); renderPhoto(); });
+  const after = async () => { const i = S.outfits.findIndex(x => x.id === pv.o.id); if (i >= 0) S.outfits[i] = pv.o; await db.put('outfits', pv.o); renderPhoto(); try { await analysePhoto(p); } catch (e) { p.analysis = { error: e.message }; } await db.put('outfits', pv.o); if (S.tab === 'photo') renderPhoto(); };
+  $('#peRot').onclick = () => rotateOutfitPhoto(pv.o, pv.i, after);
+  $('#peCrop').onclick = () => cropSheet(pv.o, pv.i, () => renderPhoto());
+  $('#peCol').onclick = () => photoColourSheet(pv.o, pv.i, after);
+  $('#peUndo') && ($('#peUndo').onclick = async () => { const k = p.key; p.key = p.prevKey; p.prevKey = k; delete p.analysis; dropCover(pv.o, pv.i); await after(); toast('Undone', 1200); });
   $('#rerun').onclick = async () => { p.analysis = null; renderPhoto(); try { await analysePhoto(p); } catch (e) { p.analysis = { error: e.message }; } await db.put('outfits', pv.o); renderPhoto(); };
   const b = await db.get('images', p.key); if (!b) return;
   const img = await ML.loadImage(b, 1200), cv = $('#phc'); cv.width = img.width; cv.height = img.height;
@@ -2142,7 +2172,7 @@ async function renderMe() {
     <div class="card"><details class="tip"><summary>ⓘ How this works</summary><p class="small">Everything lives only on this phone. Save a backup file now and then (photos included), and keep it somewhere safe. Restoring replaces what's here.</p></details>
       ${inFrame ? `<p class="small" style="color:var(--mixed)">This test preview can't save files. Backup and restore work in the installed version.</p>` : ''}
       <div class="row"><button class="btn" id="bkSave">Save backup file</button><button class="btn" id="bkLoad">Restore from file</button></div>
-      <p class="small" id="storeInfo"></p><p class="small">App version 53</p></div>
+      <p class="small" id="storeInfo"></p><p class="small">App version 54</p></div>
     <h2>Item colours</h2>
     <div class="card"><p class="small">Re-read the colours of every item with the newer colour reading and lighting correction. Colours you picked yourself with the dropper are kept.</p><button class="btn" id="rereadAll">Re-read all item colours</button><p class="small" id="rereadInfo"></p></div>
 
