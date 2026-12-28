@@ -26,7 +26,7 @@ const RULES = {
 export const seasonsFor = t => SEASON_FOR[t];
 export const ANY = '*';
 const anyT = t => t == null || t < 0;
-export const rule = occ => occ === ANY ? { range: [0, 4] } : RULES[occ] || { range: [1, 3] };
+export const rule = occ => occ === ANY ? { range: [0, 4] } : RULES[occ] || (/festival|dress[- ]?up|costume|rave/i.test(occ || '') ? { range: [0, 4] } : { range: [1, 3] });
 
 const AREA = { dress: 1, top: 0.55, sweater: 0.55, cardigan: 0.45, pants: 0.45, skirt: 0.45, jacket: 0.5, coat: 0.6, shoes: 0.12, bag: 0.1, accessory: 0.05 };
 const NEAR_FACE = new Set(['top', 'sweater', 'cardigan', 'dress', 'jacket', 'coat']);
@@ -57,7 +57,7 @@ function dressOK(it, range) { const [a, b] = dr(it); return !(b < range[0] - 1 |
 
 export function eligible(items, occ, t, rain, sn) {
   const R = rule(occ);
-  return items.filter(it => !it.hidden && !it.status && it.category && warmthFit(it, t) !== false && dressOK(it, R.range) && (!R.coverage || coverageOK(it)) && seasonOK(it, t, sn));
+  return items.filter(it => !it.hidden && !it.status && it.category && (!festOnly(it) || festOcc(occ)) && warmthFit(it, t) !== false && dressOK(it, R.range) && (!R.coverage || coverageOK(it)) && seasonOK(it, t, sn));
 }
 
 // ---- colour harmony ----
@@ -405,7 +405,9 @@ export const BOTTOMS = new Set(['pants', 'skirt']);
 // "Festival only" pieces are only put with festival pieces (tagged Festival or Festival only).
 export const festOnly = p => (p?.extras || []).includes('Festival only');
 const fest = p => (p?.extras || []).some(e => e === 'Festival' || e === 'Festival only');
-export const festOK = ps => { ps = ps.filter(p => p && !['hair', 'accessory', 'bag'].includes(p.category)); return !ps.some(festOnly) || ps.every(fest); };
+export const festOK = () => true; // festival-only pieces can pair with anything; where they appear is set by the occasion (festOcc)
+// Festival-only pieces show up only for festival or dress-up occasions (and when the occasion is set to Any).
+export const festOcc = occ => occ === ANY || /festival|dress[- ]?up|costume|rave/i.test(occ || '');
 export const oneBottom = ps => ps.filter(p => p && BOTTOMS.has(p.category)).length <= 1;
 // One top per outfit: a sweater is a main piece like any top. Only cardigans and pieces tagged as layering go over.
 export const TOPS = new Set(['top', 'sweater']);
@@ -531,10 +533,11 @@ export function rankSaved(outfits, byId, ctx, lastWornOutfit) {
   return outfits.filter(o => !o.rejected).map(o => {
     const base = o.base.map(id => byId.get(id)).filter(Boolean);
     if (!base.length || base.some(p => p.hidden || p.status) || !oneBottom(base) || !oneTop(base)) return null;
+    if (!festOcc(ctx.occ) && base.some(festOnly)) return null;
     if (ctx.occ !== ANY && o.occasions?.length && !o.occasions.includes(ctx.occ)) return null;
     if (!anyT(ctx.t) && o.weather?.length && !o.weather.includes(ctx.t)) return null;
     if (base.some(p => warmthFit(p, ctx.t) === false)) return null;
-    const chosen = ['layer', 'shoes', 'bag'].map(k => byId.get(o.chosen?.[k])).filter(p => p && !p.status).concat((o.chosen?.acc || []).map(id => byId.get(id)).filter(p => p && !p.status));
+    const chosen = ['layer', 'shoes', 'bag'].map(k => byId.get(o.chosen?.[k])).filter(p => p && !p.status && (festOcc(ctx.occ) || !festOnly(p))).concat((o.chosen?.acc || []).map(id => byId.get(id)).filter(p => p && !p.status));
     let layer = chosen.find(p => !o.base.includes(p.id) && (['cardigan', 'jacket', 'coat'].includes(p.category) || isOverLayer(p)));
     const extra = [];
     if (!layer && (needsOuter(ctx.t) || base.some(p => warmthFit(p, ctx.t) === 'layer'))) {

@@ -27,7 +27,7 @@ const extraOpts = k => S.meta.extraOpts?.[k] || [];
 const WARMTH = ['Hot 24°+', 'Warm 18–24°', 'Mild 12–18°', 'Cool 5–12°', 'Cold under 5°'];
 const DRESS = ['Home', 'Casual', 'Put-together', 'Dressy', 'Formal'];
 const SEASONS = ['Spring', 'Summer', 'Fall', 'Winter'];
-const DEFAULT_OCC = ['Cozy day', 'Regular casual', 'Daytime out', 'Work', 'Evening out', 'Spiritual events', 'Active indoor', 'Active outside', 'Professional event', 'Formal event', 'Date night', 'Beach', 'Summer casual'];
+const DEFAULT_OCC = ['Cozy day', 'Regular casual', 'Daytime out', 'Work', 'Evening out', 'Spiritual events', 'Active indoor', 'Active outside', 'Professional event', 'Formal event', 'Date night', 'Beach', 'Summer casual', 'Festival / dress up'];
 const FABRIC = ['Cotton', 'Linen', 'Wool', 'Cashmere', 'Silk', 'Denim', 'Knit', 'Jersey', 'Fleece', 'Leather', 'Suede', 'Velvet', 'Synthetic', 'Blend'];
 const PATTERN = ['Solid', 'Stripe', 'Check / plaid', 'Floral', 'Print', 'Texture', 'Colour block'];
 const FIT = ['Fitted', 'Relaxed', 'Oversized', 'Flowy', 'Tucked in', 'Half-tucked', 'Belted'];
@@ -61,6 +61,7 @@ async function loadAll() {
   for (const k of ['palette', 'contrast', 'occasions', 'lastTags', 'season']) S.meta[k] = await db.get('meta', k);
   S.meta.palette ||= { cards: [], combine: true };
   S.meta.occasions ||= [...DEFAULT_OCC];
+  if (!S.meta.occasions.some(n => /festival|dress[- ]?up|costume|rave/i.test(n))) { S.meta.occasions.push('Festival / dress up'); db.put('meta', S.meta.occasions, 'occasions').catch(() => {}); }
   S.meta.contrast ||= {};
   for (const k of ['cats', 'extraOpts', 'pairs', 'plan', 'trip', 'lastBackup']) S.meta[k] = await db.get('meta', k);
   // Types made before roles were guessed default to "top": fix the ones whose name says otherwise (jeans, skirts…).
@@ -649,7 +650,7 @@ async function renderOutfits(all = false) {
   const savedCards = async (sl, list) => { if (sl) for (const r of list) {
     const o = r.o, ids = [...outfitPieces(o).map(p => p.id), r.todayLayer].filter(Boolean);
     const el = document.createElement('div'); el.className = 'oacc';
-    gridTile(sl, el, `${o.parent ? await lookPic(o) : await collage(ids, baseCover(o))}<div class="ometa"><span class="grow">${o.parent ? `${esc(outfitName(o))} <span class="small">of ${esc(outfitName(S.outfits.find(b => b.id === o.parent) || {}))}</span>` : esc(outfitName(o))}${o.rating ? ` · ${R10(o.rating)}` : ''}</span><b class="${klass(r.score)}">${r.score}</b></div>`);
+    gridTile(sl, el, `<div class="opicw">${o.parent ? await lookPic(o) : await collage(ids, baseCover(o))}${o.rating ? `<span class="ostars">${R10(o.rating)}</span>` : ''}</div><div class="ometa"><span class="grow">${o.parent ? `${esc(outfitName(o))} <span class="small">of ${esc(outfitName(S.outfits.find(b => b.id === o.parent) || {}))}</span>` : esc(outfitName(o))}</span><b class="${klass(r.score)}">${r.score}</b></div>`);
     el.innerHTML = `<div class="row"><b class="grow">${esc(o.name || (o.occasions || []).join(', ') || 'Saved outfit')}</b><b class="${klass(r.score)}" style="font-size:22px">${r.score}</b></div>
       ${partsHTML(r)}${learnedHTML(r.learned)}<p class="small">${esc(r.reasons.join(' · '))}${r.todayLayer ? ' · adds a layer from its swaps for today' : ''}${(() => { const t = o.hair ? `Hair: ${o.hair.toLowerCase()}` : hairTip(o, outfitPieces(o)); return t ? ' · ' + esc(t) : ''; })()}${W.outfits.has(o.id) ? ` · last worn ${W.outfits.get(o.id) === 0 ? 'today' : W.outfits.get(o.id) + ' days ago'}${(() => { const w = S.wears.filter(x => x.outfitId === o.id && x.note).sort((a, b) => b.date.localeCompare(a.date))[0]; return w ? ` (${esc(w.note)})` : ''; })()}` : ''}</p>
       ${!o.parent ? (() => { const best = OF.rankSaved(looksOf(o), M, ctx, W.outfits).map(x => ({ ...x, rank: x.rank + mixAdjust(x.o, W) })).sort((p, q) => q.rank - p.rank)[0]; return best ? `<div class="bestlook"><span class="small grow">Best look for today: <b>${esc(outfitName(best.o))}</b> · ${best.score}</span><button class="btn sm pri" data-bestwear="${esc(best.o.id)}">Wear it</button></div>` : ''; })() : ''}
@@ -2141,7 +2142,7 @@ async function renderMe() {
     <div class="card"><details class="tip"><summary>ⓘ How this works</summary><p class="small">Everything lives only on this phone. Save a backup file now and then (photos included), and keep it somewhere safe. Restoring replaces what's here.</p></details>
       ${inFrame ? `<p class="small" style="color:var(--mixed)">This test preview can't save files. Backup and restore work in the installed version.</p>` : ''}
       <div class="row"><button class="btn" id="bkSave">Save backup file</button><button class="btn" id="bkLoad">Restore from file</button></div>
-      <p class="small" id="storeInfo"></p><p class="small">App version 52</p></div>
+      <p class="small" id="storeInfo"></p><p class="small">App version 53</p></div>
     <h2>Item colours</h2>
     <div class="card"><p class="small">Re-read the colours of every item with the newer colour reading and lighting correction. Colours you picked yourself with the dropper are kept.</p><button class="btn" id="rereadAll">Re-read all item colours</button><p class="small" id="rereadInfo"></p></div>
 
