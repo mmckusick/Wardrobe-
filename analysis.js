@@ -5,6 +5,8 @@ import { rgbToLab, labToHex, hexToLab, mainColours, scoreColour, colourName } fr
 
 const P = { nose: 0, mouthL: 9, mouthR: 10, shL: 11, shR: 12, hipL: 23, hipR: 24, kneeL: 25, kneeR: 26, ankL: 27, ankR: 28, heelL: 29, heelR: 30 };
 const de = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+// Shadow-tolerant distance: lightness counts half, since dim light and folds change lightness more than colour.
+const deW = (a, b) => Math.hypot(0.5 * (a[0] - b[0]), a[1] - b[1], a[2] - b[2]);
 // Could this colour be skin? (Rules out a black or white turtleneck read as "skin" at the neck.)
 const skinLike = l => { if (!l) return false; const [L, A, B] = l, h = Math.atan2(B, A) * 180 / Math.PI; return L > 20 && L < 93 && A > 1 && B > 4 && A < 40 && B < 45 && h > 15 && h < 85; };
 // Skin reference: neck, then cheeks, then your saved sample, keeping the first that looks like skin.
@@ -159,7 +161,7 @@ export function findPieces(img, pose, { skinHex, hairHex } = {}) {
   }
   const hair = hairs.length ? hairs : null;
   const isHair = l => hair && hair.some(h => de(l, h) < 11);
-  const cloth = p => (!M || M[p] > 0.5) && !(skin && de(L(p), skin) < 18) && !isHair(L(p));
+  const cloth = p => (!M || M[p] > 0.5) && !(skin && deW(L(p), skin) < 13) && !isHair(L(p));
   // vertical colour profile down the body centre to find the top/bottom boundary
   const rowCol = y => { const cx = Math.round(sh.x + (hip.x - sh.x) * Math.min(1, Math.max(0, (y - sh.y) / (hip.y - sh.y)))); const s = [0, 0, 0]; let n = 0; for (let x = cx - Math.round(0.12 * sw); x <= cx + Math.round(0.12 * sw); x++) { if (x < 0 || x >= W) continue; const p = y * W + x; if (!cloth(p)) continue; const l = L(p); s[0] += l[0]; s[1] += l[1]; s[2] += l[2]; n++; } return n > 3 ? s.map(v => v / n) : null; };
   const y0 = Math.round(sh.y + 0.45 * sw), y1 = Math.round(Math.min(ank.y, hip.y + 1.2 * (hip.y - sh.y))), K = Math.max(4, Math.round(sw * 0.06));
@@ -222,7 +224,7 @@ export function pieceAt(img, found, fx, fy) {
     const p = q.pop(), x = p % W, y = (p / W) | 0;
     for (const nb of [x > 0 ? p - 1 : -1, x < W - 1 ? p + 1 : -1, y > 0 ? p - W : -1, y < H - 1 ? p + W : -1]) {
       if (nb < 0 || mask[nb]) continue;
-      const l = L(nb); if (de(l, m) > 13 || de(l, L(p)) > 7) continue;
+      const l = L(nb); if (deW(l, m) > 12 || deW(l, L(p)) > 6) continue;
       mask[nb] = 1; q.push(nb); n++; m = m.map((v, i) => v + (l[i] - v) / n);
       const xx = nb % W, yy = (nb / W) | 0; if (xx < bx0) bx0 = xx; if (xx > bx1) bx1 = xx; if (yy < by0) by0 = yy; if (yy > by1) by1 = yy;
     }
@@ -352,4 +354,17 @@ export function bodyWidths(lm, mask, W, H) {
   let hi = null; for (let f = 0.95; f <= 1.35; f += 0.05) { const v = half(B.sh.y + f * B.t); if (v != null && (hi == null || v > hi)) hi = v; }
   if (!shw || !wa || !hi) return null;
   return { sh: shw / B.sw, wa: wa / B.sw, hi: hi / B.sw };
+}
+
+// A sharper person outline: the cutout model's edges, kept only near where the pose model found a person.
+export function combineMasks(pose, cut, W, H) {
+  if (!pose || !cut) return pose || cut;
+  let nCut = 0; for (let p = 0; p < W * H; p++) if (cut[p] > 0.5) nCut++;
+  if (nCut < W * H * 0.04 || nCut > W * H * 0.92) return pose;
+  const R = Math.max(4, Math.round(W * 0.03)), I = new Int32Array((W + 1) * (H + 1));
+  for (let y = 0; y < H; y++) { let row = 0; for (let x = 0; x < W; x++) { row += pose[y * W + x] > 0.3 ? 1 : 0; I[(y + 1) * (W + 1) + x + 1] = I[y * (W + 1) + x + 1] + row; } }
+  const near = (x, y) => { const x0 = Math.max(0, x - R), y0 = Math.max(0, y - R), x1 = Math.min(W - 1, x + R), y1 = Math.min(H - 1, y + R); return I[(y1 + 1) * (W + 1) + x1 + 1] - I[y0 * (W + 1) + x1 + 1] - I[(y1 + 1) * (W + 1) + x0] + I[y0 * (W + 1) + x0] > 0; };
+  const out = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const p = y * W + x; out[p] = (cut[p] > 0.5 && near(x, y)) || pose[p] > 0.9 ? 1 : 0; }
+  return out;
 }

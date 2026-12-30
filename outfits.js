@@ -411,7 +411,9 @@ export const festOcc = occ => /festival|dress[- ]?up|costume|rave/i.test(occ || 
 export const oneBottom = ps => ps.filter(p => p && BOTTOMS.has(p.category)).length <= 1;
 // One top per outfit: a sweater is a main piece like any top. Only cardigans and pieces tagged as layering go over.
 export const TOPS = new Set(['top', 'sweater']);
-export const oneTop = ps => ps.filter(p => p && TOPS.has(p.category) && !isOverLayer(p)).length <= 1;
+export const dualTop = p => p?.category === 'cardigan' && (p.extras || []).includes('Also worn as a main top');
+export const asMainTop = p => p && (TOPS.has(p.category) || dualTop(p));
+export const oneTop = ps => ps.filter(p => p && asMainTop(p) && !isOverLayer(p)).length <= 1;
 export const sig = ids => [...ids].sort().join('+');
 export const outfitSig = o => sig(o.base);
 
@@ -472,13 +474,14 @@ export function newCombos(items, ctx, skip, worn, max = 5) {
   // "Build around this": keep one piece in every suggestion, even if the weather or occasion wouldn't pick it.
   const must = ctx.must ? items.find(i => i.id === ctx.must) : null;
   if (must && !pool.includes(must)) pool.push(must);
-  let tops = pool.filter(p => p.category === 'top' || p.category === 'sweater');
+  let tops = pool.filter(asMainTop);
   let bottoms = pool.filter(p => p.category === 'pants' || p.category === 'skirt');
   let dresses = pool.filter(p => p.category === 'dress');
   ctx = { ...ctx, force: {} };
   if (must) {
     const c = must.category;
     if (c === 'top' || c === 'sweater') { tops = [must]; dresses = []; }
+    else if (c === 'cardigan' && dualTop(must)) { tops = [must]; dresses = []; }
     else if (c === 'cardigan') { ctx.force.layer = must; tops = tops.filter(p => p.category !== 'sweater'); }
     else if (c === 'pants' || c === 'skirt') { bottoms = [must]; dresses = []; }
     else if (c === 'dress') { dresses = [must]; tops = []; }

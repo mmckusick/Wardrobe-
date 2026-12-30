@@ -336,3 +336,6 @@ details.fold[open]>summary .ctxchg{transform:rotate(180deg)}
 .ideagrid .card.idea .lbase .collage{height:100%;aspect-ratio:auto}
 .ideagrid .card.idea .ladds{flex:0 0 24%;width:24%}
 .ideagrid .card.idea .ladds img{max-width:100%}
+
+.phedit{display:flex;gap:4px;flex-wrap:wrap;margin-top:4px}
+.phedit .btn{flex:1;padding-left:6px;padding-right:6px}
