@@ -53,11 +53,14 @@ function warmthFit(it, t) {
   if (isBaseLayer(it) || t - hi <= 2) return 'layer';
   return false;
 }
-function dressOK(it, range) { const [a, b] = dr(it); return !(b < range[0] - 1 || a > range[1] + 1); }
+// A piece fits an occasion when its dressiness range overlaps the occasion's (no slack: a dressy piece stays out of casual).
+function dressOK(it, range) { const [a, b] = dr(it); return !(b < range[0] || a > range[1]); }
 
+// A piece tagged with occasions only shows for those occasions. Untagged pieces go by dressiness.
+export const occTagOK = (it, occ) => !occ || occ === ANY || !it.occasions?.length || it.occasions.includes(occ);
 export function eligible(items, occ, t, rain, sn) {
   const R = rule(occ);
-  return items.filter(it => !it.hidden && !it.status && it.category && (!festOnly(it) || festOcc(occ)) && warmthFit(it, t) !== false && dressOK(it, R.range) && (!R.coverage || coverageOK(it)) && seasonOK(it, t, sn));
+  return items.filter(it => !it.hidden && !it.status && it.category && (!festOnly(it) || festOcc(occ)) && occTagOK(it, occ) && warmthFit(it, t) !== false && dressOK(it, R.range) && (!R.coverage || coverageOK(it)) && seasonOK(it, t, sn));
 }
 
 // ---- colour harmony ----
@@ -367,11 +370,11 @@ export function scoreOutfit(pieces, ctx) {
   // dressiness
   const main = pieces.filter(p => !['bag', 'accessory'].includes(p.category));
   let lo = 0, hi = 4; for (const p of main) { const [a, b] = dr(p); lo = Math.max(lo, a); hi = Math.min(hi, b); }
-  let dress;
+  let dress, dressOff = occ && occ !== ANY && lo > hi;
   if (lo > hi) { dress = 45; reasons.push('pieces sit at different dressiness levels'); }
   else {
     const gap = hi < R.range[0] ? R.range[0] - hi : lo > R.range[1] ? lo - R.range[1] : 0;
-    dress = Math.max(0, 100 - gap * 30);
+    dress = Math.max(0, 100 - gap * 30); if (gap && occ && occ !== ANY) dressOff = true;
     if (occ && occ !== ANY) reasons.push(gap ? `${gap > 0 && hi < R.range[0] ? 'more casual' : 'dressier'} than ${occ} usually calls for` : `dressiness fits ${occ}`);
   }
   const tagged = main.filter(p => p.occasions?.length);
@@ -397,7 +400,7 @@ export function scoreOutfit(pieces, ctx) {
   const parts = { harmony: H.score, palette, dress: Math.round(dress), contrast: contrastScore, style: st.score };
   const ws = [[H.score, 0.3], [palette, 0.3], [contrastScore, 0.2], [st.score, 0.2]].filter(([v]) => v != null);
   const score = Math.round(ws.reduce((s, [v, w]) => s + v * w, 0) / ws.reduce((s, [, w]) => s + w, 0));
-  return { score, parts, reasons };
+  return { score, parts, reasons, dressOff };
 }
 
 // ---- generating new combinations ----
@@ -496,16 +499,17 @@ export function newCombos(items, ctx, skip, worn, max = 5) {
   // Quick pass on the base alone, then fully dress the best ones.
   const quick = bases.filter(b => must || !skip.has(sig(b.map(p => p.id)))).map(b => {
     let s = scoreOutfit(b, ctx).score;
-    for (const p of b) { const d = worn.get(p.id); if (d != null && d < 7) s -= 6; }
+    if (!ctx.best) for (const p of b) { const d = worn.get(p.id); if (d != null && d < 7) s -= 6; }
     return { b, s };
-  }).sort((x, y) => y.s - x.s).slice(0, 40);
+  }).sort((x, y) => y.s - x.s).slice(0, ctx.best ? Math.max(120, max * 2) : 40);
   const out = [], uses = new Map(); let cardis = 0;
   for (const { b } of quick) {
     if (out.length >= max) break;
-    if (b.some(p => p !== must && (uses.get(p.id) || 0) >= 2)) continue;   // keep suggestions varied
+    if (!ctx.best && b.some(p => p !== must && (uses.get(p.id) || 0) >= 2)) continue;   // keep suggestions varied (not in Best overall)
     const d = dressBase(b, pool, ctx); if (!d) continue;
     let pieces = [...b, d.layer, d.shoes].filter(Boolean);
     let sc = scoreOutfit(pieces, ctx), added = false;
+    if (sc.dressOff) continue;   // the pieces together are dressier (or more casual) than the occasion
     if (!d.layer && d.optLayer && cardis < Math.ceil(max / 2)) {
       const p2 = [...pieces, d.optLayer], s2 = scoreOutfit(p2, ctx);
       if (s2.score >= sc.score - 3) { d.layer = d.optLayer; pieces = p2; sc = s2; added = true; cardis++; sc.reasons = [`${(d.optLayer.name || (d.optLayer.catLabel || d.optLayer.category)).toLowerCase()} added over it (optional)`, ...sc.reasons]; }
@@ -538,6 +542,7 @@ export function rankSaved(outfits, byId, ctx, lastWornOutfit) {
     if (!base.length || base.some(p => p.hidden || p.status) || !oneBottom(base) || !oneTop(base)) return null;
     if (!festOcc(ctx.occ) && base.some(festOnly)) return null;
     if (ctx.occ !== ANY && o.occasions?.length && !o.occasions.includes(ctx.occ)) return null;
+    if (!o.occasions?.length && base.some(p => !occTagOK(p, ctx.occ))) return null;   // untagged outfit with a piece tagged for other occasions
     if (!anyT(ctx.t) && o.weather?.length && !o.weather.includes(ctx.t)) return null;
     if (base.some(p => warmthFit(p, ctx.t) === false)) return null;
     const chosen = ['layer', 'shoes', 'bag'].map(k => byId.get(o.chosen?.[k])).filter(p => p && !p.status && (festOcc(ctx.occ) || !festOnly(p))).concat((o.chosen?.acc || []).map(id => byId.get(id)).filter(p => p && !p.status));
@@ -549,6 +554,7 @@ export function rankSaved(outfits, byId, ctx, lastWornOutfit) {
     }
     const pieces = [...base, ...chosen, ...extra];
     const sc = scoreOutfit(pieces, ctx);
+    if (sc.dressOff && !o.occasions?.length) return null;   // untagged and too dressy or too casual for this occasion
     let rank = sc.score + (o.rating ? (o.rating / 2 - 3) * 6 : 0);
     const d = lastWornOutfit.get(o.id); if (d != null && d < 7) rank -= 30;
     if (!o.occasions?.length) rank -= 5;
