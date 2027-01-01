@@ -428,9 +428,9 @@ function pickBest(cands, base, ctx, n = 4) {
 
 // Fill slots around a base: layer (if needed), shoes, plus swap options for each slot.
 export function dressBase(base, pool, ctx) {
-  const { occ, t, rain } = ctx, R = rule(occ);
+  const { occ, t, rain, snow } = ctx, R = rule(occ);
   const has = id => base.some(b => b.id === id);
-  const layersNeeded = base.some(b => warmthFit(b, t) === 'layer') || needsOuter(t) || (rain && t >= 2);
+  const layersNeeded = base.some(b => warmthFit(b, t) === 'layer') || needsOuter(t) || ((rain || snow) && t >= 2);
   const topIsSweater = base.some(b => b.category === 'sweater');
   // What can go over the main pieces: cardigans and pieces tagged "Layering piece (goes over)" over a top or dress
   // (never over a sweater); jackets and coats over anything. A sweater is a main piece, not a layer.
@@ -438,7 +438,8 @@ export function dressBase(base, pool, ctx) {
   const soft = p => p.category !== 'jacket' && p.category !== 'coat';
   const layerC = pool.filter(p => overOK(p) && !has(p.id) && festOK([...base, p]) && (!R.noOuter || soft(p)) && (layersNeeded ? wr(p)[1] >= Math.min(t, 4) - 1 : true));
   let layerOpts = pickBest(layerC.filter(p => t < 4 || !soft(p) || layerC.every(soft)), base, ctx, 6);
-  if (rain) layerOpts.sort((a, b) => soft(a) - soft(b));
+  if (rain || snow) layerOpts.sort((a, b) => soft(a) - soft(b));
+  if (snow && !R.noOuter) layerOpts.sort((a, b) => (b.category === 'coat') - (a.category === 'coat'));
   if (t >= 4 && !R.noOuter) layerOpts.sort((a, b) => (b.category === 'coat') - (a.category === 'coat'));
   // A cardigan as an optional extra when no layer is needed.
   const optLayer = !layersNeeded && (t >= 1 || anyT(t)) ? layerOpts.find(soft) || null : null;
@@ -447,8 +448,11 @@ export function dressBase(base, pool, ctx) {
   const layer = F.layer || (layersNeeded ? layerOpts[0] || null : null);
   const withLayer = layer ? [...base, layer] : base;
   if (layersNeeded && !layer && base.some(b => warmthFit(b, t) === 'layer')) return null; // too light, nothing to put over
-  const shoeC = pool.filter(p => p.category === 'shoes' && festOK([...base, p]) && !(rain && /suede/i.test((p.fabric || []).join(' ') + ' ' + (p.name || '') + ' ' + (p.notes || ''))));
-  const shoeS = pickAccents(shoeC, withLayer, ctx, R.noShoes ? 3 : 4), shoeOpts = shoeS.map(x => x.c);
+  const shoeTxt = p => (p.fabric || []).join(' ') + ' ' + (p.name || '') + ' ' + (p.notes || '') + ' ' + (p.kind || '');
+  // Snow: no open shoes or suede, and boots first. Rain: no suede.
+  let shoeC = pool.filter(p => p.category === 'shoes' && festOK([...base, p]) && !((rain || snow) && /suede/i.test(shoeTxt(p))) && !(snow && /sandal|flip|slide|espadrille|open.?toe/i.test(shoeTxt(p))));
+  const shoeS = pickAccents(shoeC, withLayer, ctx, R.noShoes ? 3 : 6), shoeOpts = shoeS.map(x => x.c);
+  if (snow) shoeOpts.sort((a, b) => /boot/i.test(shoeTxt(b)) - /boot/i.test(shoeTxt(a)));
   if (F.shoes) shoeOpts.unshift(F.shoes);
   const shoes = F.shoes || (R.noShoes ? null : shoeOpts[0] || null);
   const dressed = shoes ? [...withLayer, shoes] : withLayer;

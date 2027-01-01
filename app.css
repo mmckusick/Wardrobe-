@@ -351,3 +351,17 @@ details.fold[open]>summary .ctxchg{transform:rotate(180deg)}
 .wearbtn{width:100%;margin:2px 0 10px;font-size:16px;padding:12px}
 .wq{margin:12px 0}
 .wqt{font-weight:600;margin:0 0 6px}
+
+.wcarw{position:relative;margin:4px 0}
+.wcar{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:0;scrollbar-width:none;border-radius:16px}
+.wcar::-webkit-scrollbar{display:none}
+.wslide{flex:0 0 100%;scroll-snap-align:center;box-sizing:border-box;padding:10px;background:var(--card,#fbf8f3);border-radius:16px}
+.wpic{border-radius:14px;overflow:hidden}
+.wpic .collage,.wpic .collage.cg,.wpic .lpic{height:auto;aspect-ratio:4/5;max-height:58vh}
+.wpic .lpic .lbase .collage{height:100%;aspect-ratio:auto}
+.wpic .collage .cover{height:100%;object-position:50% 30%}
+.wsbtns{gap:8px;margin-top:8px}
+.wcarw .larr{top:40%}
+.wdots{display:flex;justify-content:center;gap:6px;margin:8px 0 12px}
+.wdots span{width:7px;height:7px;border-radius:50%;background:var(--line,#d9d0c2)}
+.wdots span.on{background:var(--acc)}
