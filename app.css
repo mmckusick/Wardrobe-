@@ -347,3 +347,7 @@ details.fold[open]>summary .ctxchg{transform:rotate(180deg)}
 
 .hscore{position:absolute;right:10px;top:10px;background:rgba(255,255,255,.92);font-size:20px;font-weight:800;padding:4px 10px;border-radius:12px}
 .hstars{left:10px;top:10px;font-size:13px}
+
+.wearbtn{width:100%;margin:2px 0 10px;font-size:16px;padding:12px}
+.wq{margin:12px 0}
+.wqt{font-weight:600;margin:0 0 6px}
