@@ -412,3 +412,4 @@ details.fold[open]>summary .ctxchg{transform:rotate(180deg)}
 .twrow{all:unset;box-sizing:border-box;display:block;width:100%;cursor:pointer}
 .twline{margin:8px 0}
 .linkbtn{all:unset;color:var(--acc,#1d6b5c);text-decoration:underline;cursor:pointer;margin-top:6px;display:inline-block}
+.youblk{padding:12px}.youblk .feltrow{margin-top:8px}.youblk .lastnote{margin-bottom:0}
