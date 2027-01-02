@@ -3,7 +3,7 @@
 //   and the saved copy is used when offline.
 // - Big model files are saved once and reused; they are copied from the previous version's
 //   storage when unchanged, so updates don't re-download them.
-const V = 'wardrobe-v83';
+const V = 'wardrobe-v91';
 // All app code is bundled into wardrobe.js, so an update is index.html, wardrobe.js, app.css and sw.js.
 const CODE = ['./', 'index.html', 'app.css', 'wardrobe.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 const BIG = ['pose.js', 'pose_landmark_full.tflite', 'pose_solution_packed_assets.data', 'pose_solution_packed_assets_loader.js', 'pose_solution_simd_wasm_bin.js', 'pose_solution_simd_wasm_bin.wasm', 'pose_web.binarypb',

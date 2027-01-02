@@ -4671,6 +4671,7 @@ function wornInfo(o) {
 }
 async function looksCarousel(base2) {
   const ks = looksOf(base2);
+  if (!ks.length) return `<button class="btn sm" data-lnew="${esc(base2.id)}">+ New look</button>`;
   const card = async (k) => `<div class="lcard"><button class="lmore" data-lmore="${esc(k.id)}" aria-label="Rename or move ${esc(outfitName(k))}">\u22EF</button><button class="lopen" data-lopen="${esc(k.id)}">${await lookPic(k)}<span class="small"><b>${esc(outfitName(k))}</b>${k.photos?.length ? " \xB7 \u{1F4F7}" : ""}</span>
       ${k.weather?.length ? `<span class="ltags">${k.weather.map((t) => `<span class="tag">${WEATHER[t][1]}</span>`).join("")}</span>` : ""}${wornInfo(k) ? `<span class="small lworn">${wornInfo(k)}</span>` : ""}</button>
       <div class="row lrow"><select class="lrate" data-lrate="${esc(k.id)}" aria-label="Rate ${esc(outfitName(k))}"><option value="">Rate</option>${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `<option value="${n}" ${k.rating === n ? "selected" : ""}>${n}/10</option>`).join("")}</select><button class="btn sm pri grow" data-lwear="${esc(k.id)}">Wear</button></div></div>`;
@@ -5319,7 +5320,7 @@ async function renderOutfit() {
     ${!o.parent && !oneTop(o.base.map((id) => byId().get(id)).filter(Boolean)) ? `<div class="card nudge"><div class="grow"><b>Two tops in the main pieces</b><p class="small">A sweater counts as a top unless it's tagged "Layering piece (goes over)". Tap Edit under Main pieces and keep one, or tag the one that goes over. Until then this outfit won't be suggested on Today.</p></div></div>` : ""}
     ${parent && !extrasOf(o).length ? `<div class="card nudge"><div class="grow"><b>No extras yet</b><p class="small">Pick them under Extras below. Not in your closet yet? ${o.photos.length ? "Tap Find pieces under the photo to cut them out of it as new items, or add them to your closet later." : "Add a photo and cut them out of it, or add them later."}</p></div></div>` : ""}
     ${parent ? `<div class="card nudge">${coverOf(parent) ? `<img class="parthumb" src="${await imgURL(coverOf(parent))}" alt="Base outfit photo">` : ""}<div class="grow"><b>Styled look</b><p class="small">of ${esc(outfitName(parent))}. Main pieces come from that outfit; this look keeps its own extras, photos and rating.</p></div><button class="btn sm" id="openParent">Open outfit</button></div>` : ""}
-    <div class="card youblk"><div class="tagrow" style="margin:0"><label>Your rating and favourite</label><div class="row">${rate10("or", o.rating)}<button class="chip ${favO(o) ? "on" : ""}" id="ofavT">${favO(o) ? "\u2665 Favourite" : "\u2661 Favourite"}</button></div>${o.fav == null && autoFavO(o) ? '<p class="small" style="margin:4px 0 0">Added to favourites for you: rated highly or worn a lot.</p>' : ""}</div>
+    <div class="card youblk osec"><div class="tagrow" style="margin:0"><div class="sechd"><b>Your rating and favourite</b></div><div class="row">${rate10("or", o.rating)}<button class="chip ${favO(o) ? "on" : ""}" id="ofavT">${favO(o) ? "\u2665 Favourite" : "\u2661 Favourite"}</button></div>${o.fav == null && autoFavO(o) ? '<p class="small" style="margin:4px 0 0">Added to favourites for you: rated highly or worn a lot.</p>' : ""}</div>
       ${o.rating || !r ? "" : (() => {
     const m = model(), L = learnedFor(pieces, o.photos.find((p) => p.analysis)?.analysis);
     return L && L.used ? `<p class="small">Not rated yet. <span class="likely">Likely rating <b>${likely10(L, m)}/10</b> \xB7 a guess from ${m.n} of your ratings</span></p>` : `<p class="small">Not rated yet.${m.n < MIN_EXAMPLES ? ` A likely rating starts after ${MIN_EXAMPLES} rated outfits or wears (${m.n} so far).` : ""}</p>`;
@@ -5333,20 +5334,18 @@ async function renderOutfit() {
     return n ? `<p class="small lastnote">Last note when you wore this, ${esc(niceDate(n.date))}: \u201C${esc(n.note)}\u201D</p>` : "";
   })()}
     </div>
-    <div class="tagrow"><label>Main pieces <span class="small">\xB7 tap one to edit it</span></label><div class="slot">${(await Promise.all(o.base.map(async (id) => M.get(id) ? `<button class="sthumb on" data-edit="${id}" aria-label="Edit this piece">${await th(id)}<span class="pen">\u270E</span></button>` : ""))).join("")}<button class="sthumb add" data-manage="base" ${o.parent ? "hidden" : ""}>${o.base.length ? "Edit" : "+ From my closet"}</button>${o.photos.length ? `<button class="sthumb add" data-pfind="0">Find in my photo</button>` : ""}</div>
-      ${!o.base.length ? `<p class="small">${o.photos.length ? `"Find in my photo" outlines what you're wearing in your photo, matches it to your closet, and lets you add anything new straight from the photo.` : `Pieces come from your closet. If they're not in it yet, add a photo of you in the outfit and use "Find in my photo", or add them from the picker.`}</p>` : ""}</div>
+    ${r ? `<details class="fold" ${S.scoreOpen ? "open" : ""} data-fold="score"><summary><b>Why this score</b><span class="small grow"> \xB7 <b class="${klass(r.score)}">${r.score}</b> \xB7 harmony, palette, contrast, styling</span><span class="ctxchg">\u25BE</span></summary><div style="padding:8px 0">${partsHTML(r)}<p class="small">${esc(r.reasons.join(" \xB7 "))}</p></div></details>` : ""}
+    <div class="card osec"><div class="sechd"><b>Main pieces</b><span class="small"> \xB7 tap one to edit it</span></div><div class="slot">${(await Promise.all(o.base.map(async (id) => M.get(id) ? `<button class="sthumb on" data-edit="${id}" aria-label="Edit this piece">${await th(id)}<span class="pen">\u270E</span></button>` : ""))).join("")}<button class="sthumb add" data-manage="base" ${o.parent ? "hidden" : ""}>${o.base.length ? "Edit" : "+ From my closet"}</button></div>
+      ${!o.base.length ? `<p class="small">${o.photos.length ? "Find pieces, under the photo, outlines what you're wearing, matches it to your closet, and lets you add anything new straight from the photo." : "Pieces come from your closet. If they're not in it yet, add a photo of you in the outfit and use Find pieces under it, or add them from the picker."}</p>` : ""}</div>
     <details class="fold" ${o.parent || od.isNew || S.extrasOpen ? "open" : ""} data-fold="extras"><summary><b>Extras</b><span class="small grow"> \xB7 layer, shoes, bag, jewellery, hair${extrasOf(o).length ? ` \xB7 ${extrasOf(o).length} picked` : ""}</span><span class="ctxchg">\u25BE</span></summary>
     ${(await Promise.all(SLOTS.map(slotRow))).join("")}
     </details>
     <div class="row" style="margin:4px 0 8px"><button class="btn pri grow" id="tryOn">Try on and swap</button><button class="btn" id="shareO">Share picture</button></div>
-    ${r ? `<details class="fold" ${S.scoreOpen ? "open" : ""} data-fold="score"><summary><b>Why this score</b><span class="small grow"> \xB7 <b class="${klass(r.score)}">${r.score}</b> \xB7 harmony, palette, contrast, styling</span><span class="ctxchg">\u25BE</span></summary><div style="padding:8px 0">${partsHTML(r)}<p class="small">${esc(r.reasons.join(" \xB7 "))}</p></div></details>` : ""}
-    ${!o.parent && !od.isNew ? `<div class="tagrow"><label>Styled looks <span class="small">\xB7 this outfit with shoes, layers, jewellery</span></label>${await looksCarousel(o)}</div>` : ""}
-    ${!o.parent && !od.isNew && o.base.length ? `<details class="fold" ${S.lookIdeasOpen ? "open" : ""} data-fold="lookideas"><summary><b>Show ideas</b><span class="small grow"> \xB7 new styled looks for this outfit</span><span class="ctxchg">\u25BE</span></summary>${await lookIdeasHTML(o)}</details>` : ""}
     ${!od.isNew ? (() => {
     const g = groupOf(o);
-    if (!g) return `<div class="row twline"><span class="small grow">Got outfits that are basically this one?</span><button class="btn sm" id="ofSim">Find similar</button></div>`;
+    if (!g) return `<div class="card osec twline"><div class="row"><div class="grow"><div class="sechd"><b>Similar outfits</b></div><span class="small">Got outfits that are basically this one?</span></div><button class="btn sm" id="ofSim">Find similar</button></div></div>`;
     const me = o.parent || o.id;
-    return `<div class="card twline"><div class="row"><b class="grow">${g.go?.id === me ? "Your go-to" : g.go ? `Similar to ${esc(outfitName(g.go))}` : "Near-identical outfits"}</b><button class="btn sm" id="ofGrp">${g.go && !g.better ? "See group" : "Pick go-to"}</button></div><p class="small">${g.os.length} outfits in this group${g.better ? ` \xB7 you rate ${esc(outfitName(g.better))} higher than the go-to` : !g.go ? " \xB7 no go-to picked yet" : ""}.</p></div>`;
+    return `<div class="card osec twline"><div class="row"><b class="grow">${g.go?.id === me ? "Your go-to" : g.go ? `Similar to ${esc(outfitName(g.go))}` : "Near-identical outfits"}</b><button class="btn sm" id="ofGrp">${g.go && !g.better ? "See group" : "Pick go-to"}</button></div><p class="small">${g.os.length} outfits in this group${g.better ? ` \xB7 you rate ${esc(outfitName(g.better))} higher than the go-to` : !g.go ? " \xB7 no go-to picked yet" : ""}.</p></div>`;
   })() : ""}
     <details class="fold" ${od.isNew || S.detailsOpen ? "open" : ""} data-fold="details"><summary><b>Details</b><span class="small grow"> \xB7 hair, weather, seasons, occasions, name, notes</span><span class="ctxchg">\u25BE</span></summary>
     <div class="tagrow"><label>Hair with this outfit</label><div class="chips">${hairOpts().map((h) => `<button class="chip ${o.hair === h ? "on" : ""}" data-oh="${esc(h)}">${esc(h)}</button>`).join("")}<button class="chip ghostchip" id="addHair">+ Add</button></div>${(() => {
@@ -5363,6 +5362,10 @@ async function renderOutfit() {
     <div class="tagrow"><label for="oname">Name (optional)</label><input type="text" id="oname" value="${esc(o.name)}" placeholder="e.g. Teal knit + rust skirt"></div>
     <div class="tagrow"><label for="onotes">Notes</label><textarea id="onotes">${esc(o.notes)}</textarea></div>
     </details>
+    ${!o.parent && !od.isNew ? `<div class="osep"><span>Styled looks</span></div>` : ""}
+    ${!o.parent && !od.isNew ? `<div class="tagrow"><label><span class="small">This outfit with shoes, layers and jewellery</span></label>${await looksCarousel(o)}</div>` : ""}
+    ${!o.parent && !od.isNew && o.base.length ? `<details class="fold" ${S.lookIdeasOpen ? "open" : ""} data-fold="lookideas"><summary><b>Show ideas</b><span class="small grow"> \xB7 new styled looks for this outfit</span><span class="ctxchg">\u25BE</span></summary>${await lookIdeasHTML(o)}</details>` : ""}
+    ${!od.isNew ? `<div class="osep"></div>` : ""}
     ${!od.isNew ? `<button class="btn danger" id="odel">${o.parent ? "Delete styled look" : "Delete outfit"}</button>` : ""}
     <div class="foot"><button class="btn" id="oback">${od.isNew ? "Cancel" : "Back"}</button><button class="btn" id="owear">Wearing it today</button><button class="btn pri" id="osave">${!o.parent && extrasSig(o) ? "Save as styled look" : "Save"}</button></div>`;
   if (S.tab !== "outfit" || S.od !== od) return;
@@ -8261,7 +8264,7 @@ async function renderMe() {
     <div class="card"><details class="tip"><summary>\u24D8 How this works</summary><p class="small">Everything lives only on this phone. Save a backup file now and then (photos included), and keep it somewhere safe. Restoring replaces what's here.</p></details>
       ${inFrame ? `<p class="small" style="color:var(--mixed)">This test preview can't save files. Backup and restore work in the installed version.</p>` : ""}
       <div class="row"><button class="btn" id="bkSave">Save backup file</button><button class="btn" id="bkLoad">Restore from file</button></div>
-      <p class="small" id="storeInfo"></p><p class="small">App version 83</p></div>
+      <p class="small" id="storeInfo"></p><p class="small">App version 91</p></div>
     <h2>Item colours</h2>
     <div class="card"><p class="small">Re-read the colours of every item with the newer colour reading and lighting correction. Colours you picked yourself with the dropper are kept.</p><button class="btn" id="rereadAll">Re-read all item colours</button><p class="small" id="rereadInfo"></p></div>
 

@@ -413,3 +413,10 @@ details.fold[open]>summary .ctxchg{transform:rotate(180deg)}
 .twline{margin:8px 0}
 .linkbtn{all:unset;color:var(--acc,#1d6b5c);text-decoration:underline;cursor:pointer;margin-top:6px;display:inline-block}
 .youblk{padding:12px}.youblk .feltrow{margin-top:8px}.youblk .lastnote{margin-bottom:0}
+.osep{display:flex;align-items:center;gap:10px;margin:22px 0 10px;color:var(--mute,#8a8074);font-size:13px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
+.osep::before,.osep::after{content:"";flex:1;height:1px;background:var(--line,#ddd3c4)}
+.osep:empty::after{display:none}
+.osec{padding:12px 14px;margin:10px 0}
+.sechd{margin-bottom:8px}.sechd b{font-size:16px}
+.osec .slot{margin:0}
+.twline .sechd{margin-bottom:2px}
